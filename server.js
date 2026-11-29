@@ -1674,7 +1674,7 @@ function runUnifiedBrainCycle(trigger='scheduled'){
   const enterpriseReport=await enterprise.runCycle({trigger,brain:result,marketing,publisherHistory,gmc,meta,feedback,feed});
   brainLastCycle={...result,marketing_cycle:marketing,enterprise:enterpriseReport,completed_at:new Date().toISOString()};
   try{
-   const statePath=brainPath.replace(/brain_engine\.py$/,'brain-state.json');
+   const statePath=require('node:path').join(brainDataDir,'brain-state.json');
    const state=JSON.parse(await brainFs.readFile(statePath,'utf8'));
    if(published.length){
     const ids=published.map(p=>p.remotePostId||p.localPostId).filter(Boolean);
@@ -1715,6 +1715,7 @@ app.get('/api/brain/status',async(_req,res)=>{
    product_types_filled:state.product_types_filled||0,handles_cleaned:state.handles_cleaned||0,last_run_at:state.last_run_at||null,
    last_published_product:publisherStatus.last_published_product||state.last_published_product||null,
    last_post_ids:posts,
+   marketing_pilot:publisherStatus,
    enterprise:enterpriseStatus,agents:enterpriseStatus?.agents||{},
    fb_post_id:enterpriseStatus?.agents?.AGENT_07?.fb_post_id||null,
    ig_media_id:enterpriseStatus?.agents?.AGENT_07?.ig_media_id||null,

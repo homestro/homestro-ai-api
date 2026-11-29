@@ -57,7 +57,7 @@ function registerMarketingPilot(app,{graphql,apiKey,env=process.env,getCredentia
       const name=String(e?.name||'Error').slice(0,60);
       const message=String(e?.message||'').slice(0,180);
       const code=String(e?.code||'').slice(0,60);
-      state={enabled:false,reason:'INITIALIZATION_FAILED'};
+      state={enabled:false,reason:'INITIALIZATION_FAILED',errorCode:code||name||'UNKNOWN'};
       console.warn('[organic-pilot-v2] '+JSON.stringify({reason:'INITIALIZATION_FAILED',name,code,message}));
       return null;
     }
@@ -67,7 +67,7 @@ function registerMarketingPilot(app,{graphql,apiKey,env=process.env,getCredentia
     catch{return {processed:0,status:'pending_marketing'};}
   },getStatus:async()=>{
     const current=instance;
-    if(!current?.enabled||!current.worker)return {status:state.enabled?'initializing':'disabled',last_post_ids:[]};
+    if(!current?.enabled||!current.worker)return {status:state.enabled?'initializing':'disabled',reason:state.reason||null,error_code:state.errorCode||null,last_post_ids:[]};
     let timer;
     try{
       const result=await Promise.race([
@@ -85,7 +85,8 @@ function registerMarketingPilot(app,{graphql,apiKey,env=process.env,getCredentia
     finally{clearTimeout(timer);}
   },runCycle:async(brainResult={})=>{
     const current=await ready;
-    if(!current?.enabled)return {status:'marketing_disabled'};
+    if(!current?.enabled)return {status:'marketing_disabled',reason:state.reason||'MARKETING_RUNTIME_NOT_READY',error_code:state.errorCode||null,
+      preparation:{status:'not_run'},publisher:{status:'disabled',reason:state.reason||'MARKETING_RUNTIME_NOT_READY',posts:[]}};
     let preparation={status:'no_selected_active_product'};
     const productId=String(brainResult?.selected_product_id||'');
     if(/^gid:\/\/shopify\/Product\/\d+$/.test(productId)){

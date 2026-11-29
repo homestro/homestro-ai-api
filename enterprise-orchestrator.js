@@ -86,14 +86,15 @@ function createEnterpriseOrchestrator({dataDir='/data',env=process.env}={}){
     const videoReady=prep.assetFormat==='reels'&&prep.status==='draft_queued';
     return {status:videoReady?'completed':ready?'degraded':'blocked',script_status:ready?'deterministic_script_ready':'no_eligible_active_product',
       script_hook:brain.hook||null,video_status:videoReady?'rendered_or_reused_and_queued':prep.assetFormat||'not_generated',
-      video_url:prep.videoURL||null,renderer:'local_ffmpeg_only',paid_ai_calls:0,paid_ai_spend_eur:0};
+      video_url:prep.videoURL||null,reason:prep.reason||null,renderer:'local_ffmpeg_only',paid_ai_calls:0,paid_ai_spend_eur:0};
    });
    await runAgent('AGENT_07','Social_Distribution_Agent',async()=>{
     const posts=Array.isArray(publisher.posts)?publisher.posts:[];
     const history=Array.isArray(context.publisherHistory?.posts)?context.publisherHistory.posts:[];
     const all=[...posts,...history];
     const fb=all.filter(p=>p.channel==='facebook').map(p=>p.remotePostId).filter(Boolean),ig=all.filter(p=>p.channel==='instagram').map(p=>p.remotePostId).filter(Boolean);
-    return {status:publisher.status||context.publisherHistory?.status||'not_run',fb_post_ids:fb,ig_media_ids:ig,fb_post_id:fb[0]||null,ig_media_id:ig[0]||null,
+    return {status:publisher.status||context.publisherHistory?.status||'not_run',reason:publisher.reason||context.publisherHistory?.reason||null,
+      error_code:context.publisherHistory?.error_code||null,fb_post_ids:fb,ig_media_ids:ig,fb_post_id:fb[0]||null,ig_media_id:ig[0]||null,
       confirmed_post_ids:all.map(p=>p.remotePostId).filter(Boolean),
       tiktok_youtube:'metadata_only_no_unconfigured_publisher'};
    });
