@@ -1643,13 +1643,24 @@ function runUnifiedBrainCycle(trigger='scheduled'){
    });
   });}catch(error){result={status:'failed',reason:String(error?.message||'BRAIN_ENGINE_FAILED').slice(0,160),products_synced:0,ad_spend_eur:0};}
   let marketing={status:'unavailable'};
+  let marketingTimer;
   try{
-   if(typeof marketingPilot.runCycle==='function')marketing=await marketingPilot.runCycle(result);
+   if(typeof marketingPilot.runCycle==='function')marketing=await Promise.race([
+    marketingPilot.runCycle(result),
+    new Promise(resolve=>{marketingTimer=setTimeout(()=>resolve({status:'timed_out',reason:'MARKETING_CYCLE_TIMEOUT',publisher:{status:'timed_out',posts:[]}}),60000);})
+   ]);
   }catch(error){marketing={status:'failed',reason:String(error?.message||'MARKETING_CYCLE_FAILED').slice(0,100)};}
+  finally{clearTimeout(marketingTimer);}
   const published=Array.isArray(marketing?.publisher?.posts)?marketing.publisher.posts:[];
   let gmc={...gmcSyncState},meta={...metaCatalogSyncState};
-  try{if(process.env.GMC_SYNC_ENABLED==='true')gmc=await syncGoogleMerchant({graphql:shopifyGraphQL});}catch{}
-  try{if(process.env.META_CATALOG_SYNC_ENABLED==='true')meta=await syncMetaCatalog({graphql:shopifyGraphQL});}catch{}
+  if(process.env.GMC_SYNC_ENABLED==='true'){
+   void syncGoogleMerchant({graphql:shopifyGraphQL}).then(result=>console.log('[gmc-sync] '+JSON.stringify(result))).catch(error=>console.error('[gmc-sync] '+String(error?.message||'SYNC_FAILED')));
+   gmc={...gmcSyncState};
+  }
+  if(process.env.META_CATALOG_SYNC_ENABLED==='true'){
+   void syncMetaCatalog({graphql:shopifyGraphQL}).then(result=>console.log('[meta-catalog-sync] '+JSON.stringify(result))).catch(error=>console.error('[meta-catalog-sync] '+String(error?.message||'SYNC_FAILED')));
+   meta={...metaCatalogSyncState};
+  }
   let feedback={};try{feedback=await orderFeedback.summary();}catch{}
   let feed={http_status:null,item_count:null};
   try{const host=String(process.env.RAILWAY_PUBLIC_DOMAIN||'homestro-ai-api-fixed-current-production.up.railway.app').replace(/^https?:\/\//,'').replace(/\/$/,'');const feedResponse=await fetch(`https://${host}/feed/google-shopping.xml`,{method:'HEAD',signal:AbortSignal.timeout(15000)});feed={http_status:feedResponse.status,item_count:Number(feedResponse.headers.get('x-feed-item-count'))||null};}catch(error){feed={http_status:null,item_count:null,reason:'FEED_PROBE_FAILED'};}

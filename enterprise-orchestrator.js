@@ -67,7 +67,7 @@ function createEnterpriseOrchestrator({dataDir='/data',env=process.env}={}){
    await runAgent('AGENT_05','Feed_And_Marketplace_Distributor',async()=>{
     const gmc=context.gmc||{},meta=context.meta||{},feed=context.feed||{};
     const feedOk=Number(feed.http_status)===200;
-    const s=feedOk&&meta.status==='synced'?(gmc.status==='synced'?'completed':'degraded'):'blocked';
+    const s=!feedOk?'blocked':meta.status==='syncing'?'running':meta.status==='synced'?(gmc.status==='synced'?'completed':'degraded'):'degraded';
     return {status:s,feed_http_status:feed.http_status??null,feed_item_count:feed.item_count??null,
       google_merchant:{status:gmc.status||'unknown',products_synced:gmc.productsSynced||0,reason:gmc.lastError||null},
       meta_catalog:{status:meta.status||'unknown',products_synced:meta.productsSynced||0,reason:meta.lastError||null},feed_validation:feedOk?'verified':'failed',
