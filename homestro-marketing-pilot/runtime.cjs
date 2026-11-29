@@ -57,8 +57,9 @@ function registerMarketingPilot(app,{graphql,apiKey,env=process.env,getCredentia
       const name=String(e?.name||'Error').slice(0,60);
       const message=String(e?.message||'').slice(0,180);
       const code=String(e?.code||'').slice(0,60);
-      state={enabled:false,reason:'INITIALIZATION_FAILED',errorCode:code||name||'UNKNOWN'};
-      console.warn('[organic-pilot-v2] '+JSON.stringify({reason:'INITIALIZATION_FAILED',name,code,message}));
+      const stack=String(e?.stack||'').split('\n').slice(0,5).join(' ').slice(0,500);
+      state={enabled:false,reason:'INITIALIZATION_FAILED',errorCode:code||name||'UNKNOWN',errorDetail:message,errorStack:stack};
+      console.warn('[organic-pilot-v2] '+JSON.stringify({reason:'INITIALIZATION_FAILED',name,code,message,stack}));
       return null;
     }
   })();
@@ -67,7 +68,8 @@ function registerMarketingPilot(app,{graphql,apiKey,env=process.env,getCredentia
     catch{return {processed:0,status:'pending_marketing'};}
   },getStatus:async()=>{
     const current=instance;
-    if(!current?.enabled||!current.worker)return {status:state.enabled?'initializing':'disabled',reason:state.reason||null,error_code:state.errorCode||null,last_post_ids:[]};
+    if(!current?.enabled||!current.worker)return {status:state.enabled?'initializing':'disabled',reason:state.reason||null,error_code:state.errorCode||null,
+      error_detail:state.errorDetail||null,error_stack:state.errorStack||null,last_post_ids:[]};
     let timer;
     try{
       const result=await Promise.race([
