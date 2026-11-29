@@ -50,7 +50,7 @@ function createEnterpriseOrchestrator({dataDir='/data',env=process.env}={}){
    await runAgent('AGENT_02','Sourcing_And_Inventory_Agent',async()=>{
     const audit=brain.sourcing_audit||{};const failures=Number(audit.draft_failures?.length||0);
     const active=Number(brain.products_synced||0),eligible=Number(brain.eligible_marketing_products||0);
-    return {status:failures?'degraded':(audit.image_checked===undefined?'blocked':'completed'),active_products_audited:active,marketing_eligible_products:eligible,
+    return {status:failures?'degraded':(audit.image_checked===undefined?'blocked':'degraded'),active_products_audited:active,marketing_eligible_products:eligible,
       drafted_products:Number(brain.products_drafted||0),verified_out_of_stock:Number(audit.verified_out_of_stock||0),image_failures:Number(audit.missing_or_broken_images||0),
       draft_failures:failures,supplier_reliability:'unavailable_no_verified_supplier_feed'};
    });
@@ -66,22 +66,25 @@ function createEnterpriseOrchestrator({dataDir='/data',env=process.env}={}){
       german_content_mode:'deterministic_verified_catalog_facts',compare_at_price_policy:'unverified_values_removed'}));
    await runAgent('AGENT_05','Feed_And_Marketplace_Distributor',async()=>{
     const gmc=context.gmc||{},meta=context.meta||{},feed=context.feed||{};
-    const s=meta.status==='synced'?'completed':meta.status==='blocked'?'blocked':'degraded';
+    const feedOk=Number(feed.http_status)===200;
+    const s=feedOk&&meta.status==='synced'?(gmc.status==='synced'?'completed':'degraded'):'blocked';
     return {status:s,feed_http_status:feed.http_status??null,feed_item_count:feed.item_count??null,
       google_merchant:{status:gmc.status||'unknown',products_synced:gmc.productsSynced||0,reason:gmc.lastError||null},
-      meta_catalog:{status:meta.status||'unknown',products_synced:meta.productsSynced||0,reason:meta.lastError||null},
+      meta_catalog:{status:meta.status||'unknown',products_synced:meta.productsSynced||0,reason:meta.lastError||null},feed_validation:feedOk?'verified':'failed',
       ad_spend_eur:0};
    });
    await runAgent('AGENT_06','Creative_Studio_Agent',async()=>{
     const prep=marketing.preparation||{};const media=marketing.video||{};
     const ready=Boolean(brain.hook&&brain.caption);
-    return {status:ready?'completed':'blocked',script_status:ready?'deterministic_script_ready':'no_eligible_active_product',
+    return {status:ready?(media.status==='ready'?'completed':'degraded'):'blocked',script_status:ready?'deterministic_script_ready':'no_eligible_active_product',
       script_hook:brain.hook||null,video_status:media.status||'not_generated',renderer:'local_ffmpeg_only',paid_ai_calls:0};
    });
    await runAgent('AGENT_07','Social_Distribution_Agent',async()=>{
     const posts=Array.isArray(publisher.posts)?publisher.posts:[];
-    return {status:publisher.status||'not_run',fb_post_ids:posts.filter(p=>p.channel==='facebook').map(p=>p.remotePostId).filter(Boolean),
-      ig_media_ids:posts.filter(p=>p.channel==='instagram').map(p=>p.remotePostId).filter(Boolean),confirmed_post_ids:posts.map(p=>p.remotePostId).filter(Boolean),
+    const history=Array.isArray(context.publisherHistory?.posts)?context.publisherHistory.posts:[];
+    const all=[...posts,...history];
+    return {status:publisher.status||context.publisherHistory?.status||'not_run',fb_post_ids:all.filter(p=>p.channel==='facebook').map(p=>p.remotePostId).filter(Boolean),
+      ig_media_ids:all.filter(p=>p.channel==='instagram').map(p=>p.remotePostId).filter(Boolean),confirmed_post_ids:all.map(p=>p.remotePostId).filter(Boolean),
       tiktok_youtube:'metadata_only_no_unconfigured_publisher'};
    });
    await runAgent('AGENT_08','Conversion_And_Cart_Recovery_Agent',async()=>{

@@ -80,7 +80,7 @@ function registerMarketingPilot(app,{graphql,apiKey,env=process.env,getCredentia
         if(typeof remote==='string'){try{remote=JSON.parse(remote);}catch{remote={};}}
         return {localPostId:row.id,remotePostId:remote.postId||null,productId:row.product_id,channel:row.channel,publishedAt:row.published_at};
       });
-      return {status:'ready',last_post_ids:posts.map(p=>p.remotePostId).filter(Boolean),last_published_product:posts[0]?.productId||null,last_published_at:posts[0]?.publishedAt||null};
+      return {status:'ready',posts,last_post_ids:posts.map(p=>p.remotePostId).filter(Boolean),last_published_product:posts[0]?.productId||null,last_published_at:posts[0]?.publishedAt||null};
     }catch{return {status:'unavailable',last_post_ids:[]};}
     finally{clearTimeout(timer);}
   },runCycle:async(brainResult={})=>{

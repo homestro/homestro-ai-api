@@ -1651,9 +1651,10 @@ function runUnifiedBrainCycle(trigger='scheduled'){
   try{if(process.env.GMC_SYNC_ENABLED==='true')gmc=await syncGoogleMerchant({graphql:shopifyGraphQL});}catch{}
   try{if(process.env.META_CATALOG_SYNC_ENABLED==='true')meta=await syncMetaCatalog({graphql:shopifyGraphQL});}catch{}
   let feedback={};try{feedback=await orderFeedback.summary();}catch{}
-  let feed={http_status:200,item_count:null};
-  try{const feedResponse=await fetch(`https://${cfg().domain}/feed/google-shopping.xml`,{method:'HEAD'});feed={http_status:feedResponse.status,item_count:Number(feedResponse.headers.get('x-feed-item-count'))||null};}catch(error){feed={http_status:null,item_count:null,reason:'FEED_PROBE_FAILED'};}
-  const enterpriseReport=await enterprise.runCycle({trigger,brain:result,marketing,gmc,meta,feedback,feed});
+  let feed={http_status:null,item_count:null};
+  try{const host=String(process.env.RAILWAY_PUBLIC_DOMAIN||'homestro-ai-api-fixed-current-production.up.railway.app').replace(/^https?:\/\//,'').replace(/\/$/,'');const feedResponse=await fetch(`https://${host}/feed/google-shopping.xml`,{method:'HEAD',signal:AbortSignal.timeout(15000)});feed={http_status:feedResponse.status,item_count:Number(feedResponse.headers.get('x-feed-item-count'))||null};}catch(error){feed={http_status:null,item_count:null,reason:'FEED_PROBE_FAILED'};}
+  let publisherHistory={};try{publisherHistory=await marketingPilot.getStatus?.()||{};}catch{}
+  const enterpriseReport=await enterprise.runCycle({trigger,brain:result,marketing,publisherHistory,gmc,meta,feedback,feed});
   brainLastCycle={...result,marketing_cycle:marketing,enterprise:enterpriseReport,completed_at:new Date().toISOString()};
   try{
    const statePath=brainPath.replace(/brain_engine\.py$/,'brain-state.json');
