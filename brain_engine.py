@@ -8,6 +8,7 @@ Meta/Zernio publisher in the Node runtime.
 """
 from __future__ import annotations
 import json, os, random, re, sys, tempfile, traceback, unicodedata
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlencode
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
@@ -15,6 +16,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 DATA_DIR = Path(os.getenv("BRAIN_DATA_DIR", "/data"))
+PRODUCT_STATE_PATH = Path(os.getenv("HOMESTRO_PRODUCT_STATE_PATH", str(DATA_DIR / "homestro-product-state.json")))
 CTA = "Jetzt entdecken auf homestro.de – sicher bestellen mit 30 Tagen Rückgaberecht."
 HOOK_FILE = Path(os.getenv("JARVIS_USED_HOOKS_PATH", str(DATA_DIR / "jarvis-used-hooks.json")))
 SHOP = "https://homestro.de"
@@ -94,8 +96,8 @@ def admin_token(domain):
 def admin_catalog(token, domain):
     query = """query ActiveProducts($after:String) {
       products(first:250,after:$after,query:"status:active") {
-        nodes { id title handle status productType onlineStoreUrl tags variants(first:250) {
-          nodes { id price compareAtPrice }
+        nodes { id title handle status productType onlineStoreUrl tags featuredMedia { ... on MediaImage { image { url } } } variants(first:250) {
+          nodes { id price compareAtPrice availableForSale inventoryQuantity inventoryPolicy inventoryItem { unitCost { amount currencyCode } } }
         } }
         pageInfo { hasNextPage endCursor }
       }
@@ -173,12 +175,91 @@ def risky_compare_anchor(price, anchor):
     artificial_double = 1.98 <= ratio <= 2.02
     return tiny_discount or artificial_double
 
+def product_id_number(product):
+    return str(product.get("id") or "").rsplit("/",1)[-1]
+
+def is_marketing_blocked(product):
+    tags = {str(tag).strip().casefold() for tag in (product.get("tags") or [])}
+    if product_id_number(product) == "16104461336958" or bool(tags & {"no-ads","banned","skip-marketing"}):
+        return True
+    try:
+        local = json.loads(PRODUCT_STATE_PATH.read_text("utf-8"))
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError, TypeError):
+        return True
+    rows = local if isinstance(local, list) else local.get("products") if isinstance(local, dict) and isinstance(local.get("products"), list) else None
+    product_id = product_id_number(product)
+    row = next((item for item in rows or [] if product_id_number({"id":item.get("id") or item.get("product_id")}) == product_id), None)
+    if row is None and rows is None and isinstance(local, dict):
+        row = local.get(product_id)
+    if not isinstance(row, dict):
+        return False
+    return row.get("rejected") is True or row.get("disabled") is True or str(row.get("status") or "").casefold() in {"rejected", "disabled"}
+
+def image_url(product):
+    media = product.get("featuredMedia") or {}
+    image = (media.get("image") or {}).get("url")
+    if not image:
+        images = product.get("images") or []
+        if images and isinstance(images[0],dict):
+            image = images[0].get("src") or images[0].get("url")
+    return str(image or "")
+
+def verify_image(url):
+    if not url:
+        return False
+    try:
+        from urllib.parse import urlsplit
+        parsed = urlsplit(url)
+        if parsed.scheme != "https" or parsed.hostname not in {"cdn.shopify.com","homestro.de"}:
+            return False
+        req = Request(url, method="HEAD", headers={"User-Agent":"HomestroEnterpriseOS/1.0"})
+        with urlopen(req, timeout=4) as response:
+            return 200 <= response.status < 400
+    except HTTPError as exc:
+        return False if exc.code in (404,410) else None
+    except Exception:
+        return None
+
+def verified_images(products):
+    urls = {str(p.get("id") or ""): image_url(p) for p in products}
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        results = list(pool.map(verify_image, urls.values()))
+    return {pid: ok for pid,ok in zip(urls.keys(),results)}
+
+def definitely_out_of_stock(product):
+    variants = (product.get("variants") or {}).get("nodes", [])
+    return bool(variants) and all(
+        v.get("inventoryQuantity") is not None
+        and int(v.get("inventoryQuantity") or 0) <= 0
+        and str(v.get("inventoryPolicy") or "DENY").upper() == "DENY"
+        for v in variants
+    )
+
+def draft_product(product, token, domain):
+    mutation = """mutation DraftUnsafeProduct($input:ProductInput!){productUpdate(input:$input){product{id status}userErrors{field message}}}"""
+    verify = """query VerifyDraft($id:ID!){product(id:$id){id status}}"""
+    try:
+        result = shopify_graphql(mutation,{"input":{"id":product["id"],"status":"DRAFT"}},token,domain)
+        payload=result.get("productUpdate") or {}
+        if payload.get("userErrors"):
+            return {"status":"failed","reason":"SHOPIFY_DRAFT_UPDATE_REJECTED"}
+        check=shopify_graphql(verify,{"id":product["id"]},token,domain).get("product") or {}
+        if str(check.get("status") or "").upper() != "DRAFT":
+            return {"status":"failed","reason":"SHOPIFY_DRAFT_NOT_VERIFIED"}
+        return {"status":"drafted","product_id":product["id"]}
+    except Exception as exc:
+        return {"status":"failed","reason":str(exc)[:100] or "SHOPIFY_DRAFT_FAILED"}
+
 def fix_product(product, token, domain, new_handle=None):
     pid = product.get("id")
     variants = (product.get("variants") or {}).get("nodes", [])
     invalid = []
     for variant in variants:
-        if risky_compare_anchor(variant.get("price"), variant.get("compareAtPrice")):
+        # No 30-day verified price-history ledger exists in this app. Clear every
+        # compare-at anchor instead of presenting an unverified reference price.
+        if variant.get("compareAtPrice") is not None:
             invalid.append({"id":variant["id"], "compareAtPrice":None})
     errors = []
     fixed_count = 0
@@ -260,7 +341,7 @@ def fix_product(product, token, domain, new_handle=None):
         except Exception as exc:
             errors.append(str(exc)[:100] or "PRODUCT_METADATA_FIX_FAILED")
 
-    return {"price_variants_fixed":fixed_count,
+    return {"price_variants_fixed":fixed_count,"compare_at_prices_removed":fixed_count,
         "obsolete_tags_removed":int(saved_metadata and clean != tags),
         "product_type_filled":int(saved_metadata and changed_type),
         "handles_cleaned":int(saved_metadata and changed_handle),
@@ -301,9 +382,9 @@ def select_product(products, state, hooks):
             pass
     blocked = {str(x.get("product_id")) for x in recent}
     last_four = {str(x.get("product_id")) for x in history[-4:]}
-    candidates = [p for p in products if str(p.get("id")) not in blocked and str(p.get("id")) not in last_four]
+    candidates = [p for p in products if not is_marketing_blocked(p) and str(p.get("id")) not in blocked and str(p.get("id")) not in last_four]
     if not candidates:
-        candidates = [p for p in products if str(p.get("id")) not in last_four]
+        candidates = [p for p in products if not is_marketing_blocked(p) and str(p.get("id")) not in last_four]
     if not candidates:
         return None, None, None
     candidate = candidates[0]
@@ -346,7 +427,10 @@ def run():
     domain = (os.getenv("SHOPIFY_STORE_DOMAIN") or "").strip().removeprefix("https://").removeprefix("http://").strip("/")
     admin_status, admin_source = "unavailable", "none"
     fixed = cleaned = types_filled = handles_cleaned = products_cleaned = 0
+    compare_at_removed = drafted_count = 0
     fix_errors = []
+    sourcing_audit = {"image_checked":0,"missing_or_broken_images":0,"verified_out_of_stock":0,"drafted":[],"draft_failures":[]}
+    pricing_audit = {"variants_checked":0,"cost_verified":0,"net_profit_verified":0,"price_changes":0,"compare_at_unverified_removed":0}
     products, source = [], "public_products_json"
     issues_before = []
     if domain:
@@ -355,11 +439,42 @@ def run():
             if token:
                 products = admin_catalog(token, domain)
                 source, admin_status = "shopify_admin_active", "authenticated"
-                issues_before = diagnostics(products)
-                handle_updates = plan_handle_updates(products)
+                image_results = verified_images(products)
+                unsafe = []
                 for p in products:
+                    pid = str(p.get("id") or "")
+                    image_state = image_results.get(pid)
+                    sourcing_audit["image_checked"] += int(bool(image_url(p)))
+                    out_of_stock = definitely_out_of_stock(p)
+                    if image_state is False:
+                        sourcing_audit["missing_or_broken_images"] += 1
+                    if out_of_stock:
+                        sourcing_audit["verified_out_of_stock"] += 1
+                    if out_of_stock or image_state is False:
+                        unsafe.append((p, "VERIFIED_OUT_OF_STOCK" if out_of_stock else "IMAGE_MISSING_OR_HTTP_404"))
+                for p, reason in unsafe:
+                    drafted = draft_product(p, token, domain)
+                    if drafted.get("status") == "drafted":
+                        p["status"] = "DRAFT"
+                        drafted_count += 1
+                        sourcing_audit["drafted"].append({"product_id":p.get("id"),"reason":reason})
+                    else:
+                        sourcing_audit["draft_failures"].append({"product_id":p.get("id"),"reason":drafted.get("reason")})
+                issues_before = diagnostics(products)
+                safe_products = [p for p in products if str(p.get("status") or "").upper()=="ACTIVE" and not is_marketing_blocked(p)]
+                handle_updates = plan_handle_updates(safe_products)
+                for p in safe_products:
+                    variants = (p.get("variants") or {}).get("nodes",[])
+                    for variant in variants:
+                        pricing_audit["variants_checked"] += 1
+                        unit_cost = (((variant.get("inventoryItem") or {}).get("unitCost") or {}).get("amount"))
+                        if unit_cost is not None:
+                            pricing_audit["cost_verified"] += 1
                     counts = fix_product(p, token, domain, handle_updates.get(str(p.get("id") or "")))
                     fixed += counts["price_variants_fixed"]
+                    compare_at_removed += counts["compare_at_prices_removed"]
+                    pricing_audit["compare_at_unverified_removed"] += counts["compare_at_prices_removed"]
+                    pricing_audit["price_changes"] += 0
                     cleaned += counts["obsolete_tags_removed"]
                     types_filled += counts["product_type_filled"]
                     handles_cleaned += counts["handles_cleaned"]
@@ -374,13 +489,15 @@ def run():
         products = public_catalog()
         source = "public_products_json_fallback"
         issues_before = diagnostics(products)
-    feed = {"generated_at":now_iso(),"source":source,"products":products}
+    safe_products = [p for p in products if str(p.get("status") or "").upper()=="ACTIVE" and not is_marketing_blocked(p)]
+    feed = {"generated_at":now_iso(),"source":source,"products":safe_products}
     atomic_json(DATA_DIR / "active-feed.json", feed)
-    issues_after = diagnostics(products)
+    issues_after = diagnostics(safe_products)
     atomic_json(DATA_DIR / "store-diagnostics.json", {
         "generated_at":now_iso(),"active_products":len(products),"issues_found":len(issues_before),
         "issues_remaining":len(issues_after),"issues_fixed_this_run":max(0,len(issues_before)-len(issues_after)),
-        "products_cleaned_count":products_cleaned,"price_fixes":fixed,
+        "products_cleaned_count":products_cleaned,"price_fixes":fixed,"compare_at_prices_removed":compare_at_removed,
+        "sourcing_audit":sourcing_audit,"pricing_audit":pricing_audit,"products_drafted":drafted_count,
         "obsolete_tags_removed":cleaned,"product_types_filled":types_filled,
         "handles_cleaned":handles_cleaned,"fix_errors":fix_errors,
         "admin_auth":admin_status,"admin_credential_source":admin_source,
@@ -389,7 +506,7 @@ def run():
     hooks = read_json(HOOK_FILE, [])
     if isinstance(hooks, dict): hooks = hooks.get("events", [])
     if not isinstance(hooks, list): hooks = []
-    candidate, hook, caption = select_product(products, prior, hooks)
+    candidate, hook, caption = select_product(safe_products, prior, hooks)
     if candidate and hook:
         product_id = str(candidate.get("id") or "")
         event = {"at":now_iso(),"product_id":product_id,"hook":hook,"status":"prepared"}
@@ -401,13 +518,15 @@ def run():
             "last_selected_product_id":product_id,"last_hook":hook,"last_caption":caption,
             "last_prepared_at":event["at"],"rotation_history":rotation[-500:]})
     ms = update_ms_campaigns()
-    prior.update({"status":"ACTIVE","last_run_at":now_iso(),"products_synced":len(products),
+    prior.update({"status":"ACTIVE","last_run_at":now_iso(),"products_synced":len(products),"eligible_marketing_products":len(safe_products),
         "diagnostics_issues_found":len(issues_after),"price_fixes":fixed,"obsolete_tags_removed":cleaned,"products_cleaned_count":products_cleaned,"product_types_filled":types_filled,"handles_cleaned":handles_cleaned,
+        "compare_at_prices_removed":compare_at_removed,"products_drafted":drafted_count,"sourcing_audit":sourcing_audit,"pricing_audit":pricing_audit,
         "catalog_source":source,"admin_auth":admin_status,"ad_spend_eur":0.0,
         "ms_handwerk_ready":True,"last_post_ids":prior.get("last_post_ids",[])})
     atomic_json(state_path, prior)
-    return {"status":"ACTIVE","products_synced":len(products),"diagnostics_issues_found":len(issues_after),
+    return {"status":"ACTIVE","products_synced":len(products),"eligible_marketing_products":len(safe_products),"diagnostics_issues_found":len(issues_after),
         "price_fixes":fixed,"obsolete_tags_removed":cleaned,"products_cleaned_count":products_cleaned,
+        "compare_at_prices_removed":compare_at_removed,"products_drafted":drafted_count,"sourcing_audit":sourcing_audit,"pricing_audit":pricing_audit,
         "product_types_filled":types_filled,"handles_cleaned":handles_cleaned,
         "issues_fixed_this_run":max(0,len(issues_before)-len(issues_after)),"admin_auth":admin_status,
         "catalog_source":source,"selected_product":candidate.get("title") if candidate else None,

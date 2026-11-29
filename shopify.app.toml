@@ -4,7 +4,7 @@ application_url = "https://homestro-ai-api-fixed-current-production.up.railway.a
 embedded = true
 
 [access_scopes]
-scopes = "read_products,read_reports,write_products,write_files,write_content"
+scopes = "read_products,read_reports,read_orders,write_products,write_files,write_content"
 
 [webhooks]
 api_version = "2026-07"
@@ -12,6 +12,10 @@ api_version = "2026-07"
 [[webhooks.subscriptions]]
 topics = ["products/create", "products/update"]
 uri = "/webhooks/shopify/products"
+
+[[webhooks.subscriptions]]
+topics = ["orders/create", "orders/paid", "orders/cancelled", "refunds/create", "checkouts/create", "carts/update"]
+uri = "/webhooks/shopify/orders"
 
 [auth]
 redirect_urls = [
