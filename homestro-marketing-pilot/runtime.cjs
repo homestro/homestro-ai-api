@@ -19,8 +19,9 @@ function registerMarketingPilot(app,{graphql,apiKey,env=process.env,getCredentia
   const ready=(async()=>{
     if(!env.DATABASE_URL){state={enabled:false,reason:'DATABASE_URL_MISSING'};console.log('[organic-pilot-v2] '+JSON.stringify(state));return null;}
     try {
+      const importTracked=async specifier=>{try{return await import(specifier);}catch(error){error.pilotModule=specifier;throw error;}};
       const [{default:pg},{attachMarketing},{config},{prepareExistingInputs},{createSourceLocalizer}]=await Promise.all([
-        import('pg'),import('./modules/index.js'),import('./modules/core.js'),import('./modules/bridge.js'),import('./modules/source-localizer.js')]);
+        importTracked('pg'),importTracked('./modules/index.js'),importTracked('./modules/core.js'),importTracked('./modules/bridge.js'),importTracked('./modules/source-localizer.js')]);
       const pool=new pg.Pool({connectionString:env.DATABASE_URL,max:5,connectionTimeoutMillis:10000,query_timeout:15000});
       pool.on('error',()=>console.warn('[organic-pilot-v2] DATABASE_CONNECTION_ERROR'));
       const cfg=config({...env,PILOT_ADMIN_KEY:env.PILOT_ADMIN_KEY||env.HOMESTRO_API_KEY});
@@ -58,8 +59,9 @@ function registerMarketingPilot(app,{graphql,apiKey,env=process.env,getCredentia
       const message=String(e?.message||'').slice(0,180);
       const code=String(e?.code||'').slice(0,60);
       const stack=String(e?.stack||'').split('\n').slice(0,5).join(' ').slice(0,500);
-      state={enabled:false,reason:'INITIALIZATION_FAILED',errorCode:code||name||'UNKNOWN',errorDetail:message,errorStack:stack};
-      console.warn('[organic-pilot-v2] '+JSON.stringify({reason:'INITIALIZATION_FAILED',name,code,message,stack}));
+      const module=String(e?.pilotModule||'').slice(0,160);
+      state={enabled:false,reason:'INITIALIZATION_FAILED',errorCode:code||name||'UNKNOWN',errorDetail:message,errorStack:stack,errorModule:module||null};
+      console.warn('[organic-pilot-v2] '+JSON.stringify({reason:'INITIALIZATION_FAILED',name,code,message,module,stack}));
       return null;
     }
   })();
@@ -69,7 +71,7 @@ function registerMarketingPilot(app,{graphql,apiKey,env=process.env,getCredentia
   },getStatus:async()=>{
     const current=instance;
     if(!current?.enabled||!current.worker)return {status:state.enabled?'initializing':'disabled',reason:state.reason||null,error_code:state.errorCode||null,
-      error_detail:state.errorDetail||null,error_stack:state.errorStack||null,last_post_ids:[]};
+      error_detail:state.errorDetail||null,error_module:state.errorModule||null,error_stack:state.errorStack||null,last_post_ids:[]};
     let timer;
     try{
       const result=await Promise.race([
