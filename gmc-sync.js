@@ -69,10 +69,10 @@ async function syncGoogleMerchant({graphql,env=process.env,fetchImpl=global.fetc
   state.status='synced';state.lastError=null;return {...state,productInputsSynced:state.productsSynced,source:'shopify_active_feed',mutationsPerformed:state.productsSynced>0,adSpendEur:0};
  }catch(error){state.status='failed';state.lastError=String(error?.message||'GMC_SYNC_FAILED').slice(0,160);throw error;}
 }
-function registerGmcSync(app,{graphql,apiKey,env=process.env}={}){
+function registerGmcSync(app,{graphql,apiKey,env=process.env,schedule=true}={}){
  app.get('/api/merchant-center/status',apiKey,(_req,res)=>res.json({...state,enabled:env.GMC_SYNC_ENABLED==='true',configured:Boolean(env.GMC_MERCHANT_ID&&env.GMC_SERVICE_ACCOUNT_JSON),ad_spend_eur:0}));
  app.post('/api/merchant-center/sync',apiKey,async(_req,res)=>{try{res.json(await syncGoogleMerchant({graphql,env}));}catch(error){res.status(502).json({...state,error:state.lastError,ad_spend_eur:0});}});
- if(env.GMC_SYNC_ENABLED==='true'){
+ if(schedule&&env.GMC_SYNC_ENABLED==='true'){
   const interval=Math.max(1,Number(env.GMC_SYNC_INTERVAL_HOURS||12))*60*60*1000;
   const run=()=>syncGoogleMerchant({graphql,env}).then(result=>console.log('[gmc-sync] '+JSON.stringify(result))).catch(error=>console.error('[gmc-sync] '+String(error?.message||'SYNC_FAILED')));
   const timer=setTimeout(run,60_000);timer.unref?.();const intervalTimer=setInterval(run,interval);intervalTimer.unref?.();

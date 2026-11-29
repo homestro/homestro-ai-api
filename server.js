@@ -105,8 +105,8 @@ const googleBusiness=registerMsGoogleBusiness(app,{apiKey,buildDraft});
 registerMsHandwerkOrganic(app,apiKey,{googleBusiness,metaBusiness:msMetaBusiness});
 registerMsHandwerkLeadsDryRun(app);
 registerGoogleOrganicFeed(app,shopifyGraphQL,{getPilotFeed:async()=>{const pilot=await marketingPilot.ready;if(!pilot?.enabled||!pilot.feedXML)throw new Error('Pilot feed unavailable');return pilot.feedXML();}});
-registerGmcSync(app,{graphql:shopifyGraphQL,apiKey});
-registerMetaCatalogSync(app,{graphql:shopifyGraphQL,apiKey});
+registerGmcSync(app,{graphql:shopifyGraphQL,apiKey,schedule:false});
+registerMetaCatalogSync(app,{graphql:shopifyGraphQL,apiKey,schedule:false});
 const orderFeedback=registerShopifyOrderFeedback(app,{apiKey,env:process.env,onEvent:()=>requestEnterpriseCycle('shopify_order_webhook')});
 registerSupplierQuoteBridge(app,{apiKey,graphql:shopifyGraphQL,getToken:getClientToken});
 async function sidekick(req,res,next){try{req.sidekick=await getRequestToken(req);next();}catch(e){res.set('X-Shopify-Retry-Invalid-Session-Request','1');res.status(e.status||401).json({ok:false,error:e.message});}}
