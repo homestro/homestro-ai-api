@@ -75,12 +75,12 @@ export async function downloadMedia(url,path,allowedHosts,fetchImpl=fetch,maxByt
 }
 function plain(value,max=1800) {
   return String(value||'').replace(/<[^>]*>/g,' ').replace(/&nbsp;/gi,' ')
-    .replace(/&amp;/gi,'&').replace(/\s+/g,' ').trim().slice(0,max);
+    .replace(/&amp;/gi,'&').replace(/\bklarna\b/gi,'').replace(/\s+/g,' ').trim().slice(0,max);
 }
 function safeScript(value) {
   const s=plain(value,360).replace(/[\r\n]+/g,' ').replace(/-->/g,'—').trim();
   const words=s.split(/\s+/).filter(Boolean);
-  if(words.length<6 || words.length>28 || /was\s+macht\s+.{1,120}\s+im\s+alltag\s+leichter|gate\s*b14/i.test(s))fail('VIDEO_SCRIPT_INVALID');
+  if(words.length<6 || words.length>28 || /was\s+macht\s+.{1,120}\s+im\s+alltag\s+leichter|gate\s*b14|\bklarna\b/i.test(s))fail('VIDEO_SCRIPT_INVALID');
   return s;
 }
 function fallbackScript(product) {
@@ -204,6 +204,7 @@ export class MediaRenderer {
         return this.renderImageReel(product,selected);
       }
     }
+    if(selected.images.length>=3) return this.renderImageReel(product,selected);
     if(!selected.videoURL) return this.renderImageReel(product,selected);
     const key=hash({media:selected,hook:product.localized.hook,renderVersion:4});
     const dir=join(this.cfg.dataDir,'assets');await mkdir(dir,{recursive:true});
@@ -235,20 +236,19 @@ export class MediaRenderer {
   async renderImageReel(product,selected) {
     const gallery=await this.carousel(selected.images);
     const photos=gallery.imageURLs.slice(0,4);
-    if(photos.length<1) {
+    if(photos.length<3) {
       log('REEL_SKIPPED',{productId:product.id,reason:'INSUFFICIENT_CLEAN_PRODUCT_ANGLES',cleanAngles:photos.length});
       return gallery;
     }
     const c=product.localized||{},script=fallbackScript(product);
-    const key=hash({videoEngine:7,id:product.id,revision:product.revision||null,script,shots:photos});
+    const key=hash({videoEngine:8,id:product.id,revision:product.revision||null,script,shots:photos,cutSeconds:1.8});
     const dir=join(this.cfg.dataDir,'assets');await mkdir(dir,{recursive:true});
     const output=join(dir,key+'.mp4');
     try {await stat(output);await assertMetaReelSpec(output);return {format:'reels',videoURL:this.url(key),imageURLs:[]};} catch {}
     const files=photos.map(url=>join(dir,new URL(url).pathname.split('/').pop()));
     const uniqueFiles=[...new Set(files)].slice(0,4);
-    // Repeat 1–2 verified photos as distinct crops so the Reel still has multiple moving beats.
-    const shots=uniqueFiles.length>=3?uniqueFiles:Array.from({length:4},(_,i)=>uniqueFiles[i%uniqueFiles.length]);
-    const duration=10,fade=0.25,segment=(duration+fade*(shots.length-1))/shots.length,filters=[];
+    const shots=uniqueFiles.slice(0,4);
+    const duration=shots.length*1.8,fade=0.12,segment=(duration+fade*(shots.length-1))/shots.length,filters=[];
     const tmp=await mkdtemp(join(dir,'reel-'));
     try {
       await writeFile(join(tmp,'story.ass'),storyAss(c,script,duration),'utf8');
@@ -263,7 +263,7 @@ export class MediaRenderer {
         filters.push('['+current+'][v'+i+']xfade=transition=fade:duration='+fade+':offset='+offset+'['+next+']');
         current=next;
       }
-      args.push('-f','lavfi','-t',String(duration),'-i','anullsrc=channel_layout=stereo:sample_rate=44100');
+      args.push('-f','lavfi','-t',String(duration),'-i',`anoisesrc=color=pink:amplitude=0.006:sample_rate=44100:d=${duration},lowpass=f=1800,afade=t=in:st=0:d=0.35,afade=t=out:st=${Math.max(0,duration-0.5)}:d=0.5`);
       filters.push('['+current+']ass=story.ass[v]');
       args.push('-filter_complex',filters.join(';'),'-map','[v]','-map',String(shots.length)+':a:0','-t',String(duration),
         '-threads','1','-filter_threads','1','-filter_complex_threads','1',
@@ -272,8 +272,8 @@ export class MediaRenderer {
       await encode(args,tmp,240000);
       await assertMetaReelSpec(join(tmp,'out.mp4'));
       await rename(join(tmp,'out.mp4'),output);
-      log('ORGANIC_REEL_READY',{productId:product.id,angles:shots.length,render:'ffmpeg_zoompan',paidGeneration:false});
-      return {format:'reels',videoURL:this.url(key),imageURLs:[]};
+      log('ORGANIC_REEL_READY',{productId:product.id,angles:shots.length,cutSeconds:1.8,render:'ffmpeg_zoompan_story_overlay',paidGeneration:false});
+      return {format:'reels',videoURL:this.url(key),imageURLs:[],angles:shots.length,cutSeconds:1.8};
     } finally {await rm(tmp,{recursive:true,force:true});}
   }
   async aiReel(product,selected) {

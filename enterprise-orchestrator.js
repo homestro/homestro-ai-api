@@ -26,6 +26,9 @@ function createEnterpriseOrchestrator({dataDir='/data',env=process.env}={}){
   if(!Array.isArray(state.cycles))state.cycles=[];
   state.cycles.push(report);state.cycles=state.cycles.slice(-100);
   state.latest=report;state.updated_at=new Date().toISOString();
+  const social=report.agents?.AGENT_07||{};
+  state.fb_post_id=social.fb_post_ids?.[0]||state.fb_post_id||null;
+  state.ig_media_id=social.ig_media_ids?.[0]||state.ig_media_id||null;
   await fs.mkdir(path.dirname(statePath),{recursive:true});
   const temp=statePath+'.tmp';await fs.writeFile(temp,JSON.stringify(state,null,2));await fs.rename(temp,statePath);
   lastReport=report;return report;
@@ -56,40 +59,50 @@ function createEnterpriseOrchestrator({dataDir='/data',env=process.env}={}){
    });
    await runAgent('AGENT_03','Dynamic_Pricing_And_Margin_Agent',async()=>{
     const audit=brain.pricing_audit||{};const costs=Number(audit.cost_verified||0),variants=Number(audit.variants_checked||0);
-    const feeInputs=Number.isFinite(Number(env.PAYMENT_FEE_PERCENT))&&Number.isFinite(Number(env.PAYMENT_FEE_FIXED_EUR));
-    const profitInputs=costs>0&&feeInputs&&Number.isFinite(Number(env.FULFILLMENT_COST_EUR));
+    const profitInputs=costs>0&&Number(audit.net_profit_verified||0)===costs;
     return {status:profitInputs?'completed':'blocked',variants_audited:variants,verified_unit_costs:costs,
       unverified_compare_at_removed:Number(brain.compare_at_prices_removed||0),price_changes:Number(audit.price_changes||0),
-      margin_calculation:profitInputs?'verified_cost_fee_shipping_inputs':'blocked_missing_verified_supplier_shipping_or_payment_fee_inputs',price_floor_policy:'no price floor mutation'};
+      net_profit_verified:Number(audit.net_profit_verified||0),net_profit_total_eur:Number(audit.net_profit_total_eur||0),
+      average_net_profit_eur:audit.average_net_profit_eur??null,average_net_margin_percent:audit.average_net_margin_percent??null,
+      minimum_net_margin_percent:audit.config?.MIN_NET_MARGIN_PERCENT??20,below_min_margin_count:Number(audit.below_min_margin_count||0),
+      margin_calculation:profitInputs?'verified_variant_costs_shipping_payment_fees':'blocked_missing_verified_variant_costs',price_floor_policy:'no price floor mutation'};
    });
    await runAgent('AGENT_04','Catalog_And_SEO_Merchandiser',async()=>({status:'completed',product_types_filled:Number(brain.product_types_filled||0),handles_cleaned:Number(brain.handles_cleaned||0),
       german_content_mode:'deterministic_verified_catalog_facts',compare_at_price_policy:'unverified_values_removed'}));
    await runAgent('AGENT_05','Feed_And_Marketplace_Distributor',async()=>{
     const gmc=context.gmc||{},meta=context.meta||{},feed=context.feed||{};
-    const feedOk=Number(feed.http_status)===200;
-    const s=!feedOk?'blocked':meta.status==='syncing'?'running':meta.status==='synced'?(gmc.status==='synced'?'completed':'degraded'):'degraded';
+    const feedOk=Number(feed.http_status)===200&&Number(feed.item_count)>0;
+    const xmlPrimary=feedOk&&['GMC_CREDENTIALS_NOT_CONFIGURED','MISSING_CREDENTIALS','MISSING_GMC_CREDENTIALS'].includes(String(gmc.lastError||gmc.status||'').toUpperCase());
+    const s=!feedOk?'blocked':xmlPrimary?'completed':meta.status==='syncing'?'running':meta.status==='synced'?(gmc.status==='synced'?'completed':'degraded'):'degraded';
     return {status:s,feed_http_status:feed.http_status??null,feed_item_count:feed.item_count??null,
-      google_merchant:{status:gmc.status||'unknown',products_synced:gmc.productsSynced||0,reason:gmc.lastError||null},
+      feed_mode:xmlPrimary?'GMC_XML_FEED_ACTIVE':'direct_sync',feed_url:feed.url||null,
+      google_merchant:{status:xmlPrimary?'ready_for_gmc_pull':gmc.status||'unknown',products_synced:gmc.productsSynced||0,reason:xmlPrimary?'GMC credentials missing; public XML feed is ready for Merchant Center fetch':gmc.lastError||null},
       meta_catalog:{status:meta.status||'unknown',products_synced:meta.productsSynced||0,reason:meta.lastError||null},feed_validation:feedOk?'verified':'failed',
       ad_spend_eur:0};
    });
    await runAgent('AGENT_06','Creative_Studio_Agent',async()=>{
-    const prep=marketing.preparation||{};const media=marketing.video||{};
+    const prep=marketing.preparation||{};
     const ready=Boolean(brain.hook&&brain.caption);
-    return {status:ready?(media.status==='ready'?'completed':'degraded'):'blocked',script_status:ready?'deterministic_script_ready':'no_eligible_active_product',
-      script_hook:brain.hook||null,video_status:media.status||'not_generated',renderer:'local_ffmpeg_only',paid_ai_calls:0};
+    const videoReady=prep.assetFormat==='reels'&&prep.status==='draft_queued';
+    return {status:videoReady?'completed':ready?'degraded':'blocked',script_status:ready?'deterministic_script_ready':'no_eligible_active_product',
+      script_hook:brain.hook||null,video_status:videoReady?'rendered_or_reused_and_queued':prep.assetFormat||'not_generated',
+      video_url:prep.videoURL||null,renderer:'local_ffmpeg_only',paid_ai_calls:0,paid_ai_spend_eur:0};
    });
    await runAgent('AGENT_07','Social_Distribution_Agent',async()=>{
     const posts=Array.isArray(publisher.posts)?publisher.posts:[];
     const history=Array.isArray(context.publisherHistory?.posts)?context.publisherHistory.posts:[];
     const all=[...posts,...history];
-    return {status:publisher.status||context.publisherHistory?.status||'not_run',fb_post_ids:all.filter(p=>p.channel==='facebook').map(p=>p.remotePostId).filter(Boolean),
-      ig_media_ids:all.filter(p=>p.channel==='instagram').map(p=>p.remotePostId).filter(Boolean),confirmed_post_ids:all.map(p=>p.remotePostId).filter(Boolean),
+    const fb=all.filter(p=>p.channel==='facebook').map(p=>p.remotePostId).filter(Boolean),ig=all.filter(p=>p.channel==='instagram').map(p=>p.remotePostId).filter(Boolean);
+    return {status:publisher.status||context.publisherHistory?.status||'not_run',fb_post_ids:fb,ig_media_ids:ig,fb_post_id:fb[0]||null,ig_media_id:ig[0]||null,
+      confirmed_post_ids:all.map(p=>p.remotePostId).filter(Boolean),
       tiktok_youtube:'metadata_only_no_unconfigured_publisher'};
    });
    await runAgent('AGENT_08','Conversion_And_Cart_Recovery_Agent',async()=>{
-    const feedback=context.feedback||{};const registered=String(env.SHOPIFY_WEBHOOKS_REGISTERED||'').toLowerCase()==='true';
-    return {status:registered?'ready':'blocked',reason:registered?null:'SHOPIFY_WEBHOOK_SUBSCRIPTIONS_NOT_CONFIRMED',
+    const feedback=context.feedback||{};const signatureConfigured=Boolean(String(env.SHOPIFY_WEBHOOK_SECRET||''));
+    const shopConfigured=Boolean(String(env.SHOPIFY_STORE_DOMAIN||''));const listenerReady=signatureConfigured&&shopConfigured;
+    return {status:listenerReady?'listening_ready':'blocked',endpoint_active:true,signature_verification_configured:signatureConfigured,shop_domain_configured:shopConfigured,
+      subscriptions_registered:String(env.SHOPIFY_WEBHOOKS_REGISTERED||'').toLowerCase()==='true',
+      reason:!signatureConfigured?'SHOPIFY_WEBHOOK_SECRET_MISSING':!shopConfigured?'SHOPIFY_STORE_DOMAIN_MISSING':null,
       order_count:Number(feedback.orders||0),revenue_cents:Number(feedback.revenue_cents||0),funnel_events:Number(feedback.funnel_events||0),ledger_path:'/data/company-ledger.json'};
    });
    await runAgent('AGENT_09','ROAS_And_Budget_Allocator',async()=>({status:locked?'zero_spend_locked':'blocked_budget_lock_invalid',

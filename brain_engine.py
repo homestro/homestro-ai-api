@@ -45,6 +45,30 @@ def atomic_json(path, value):
         except FileNotFoundError:
             pass
 
+def enterprise_pricing_config():
+    defaults = {
+        "DE_SHIPPING_COST_UNDER_50_EUR": 6.99,
+        "DE_FREE_SHIPPING_THRESHOLD_EUR": 50.00,
+        "PAYMENT_FEE_PERCENT": 2.9,
+        "PAYMENT_FEE_FIXED_EUR": 0.30,
+        "MIN_NET_MARGIN_PERCENT": 20.0,
+    }
+    path = DATA_DIR / "enterprise-config.json"
+    saved = read_json(path, {})
+    if not isinstance(saved, dict):
+        saved = {}
+    resolved = {}
+    for key, default in defaults.items():
+        raw = os.getenv(key)
+        value = raw if raw not in (None, "") else saved.get(key, default)
+        try:
+            number = float(value)
+            resolved[key] = number if number >= 0 else default
+        except (TypeError, ValueError):
+            resolved[key] = default
+    atomic_json(path, resolved)
+    return resolved
+
 def request_json(url, *, method="GET", headers=None, body=None, timeout=25):
     req = Request(url, data=body, headers=headers or {}, method=method)
     with urlopen(req, timeout=timeout) as res:
@@ -422,6 +446,7 @@ def update_ms_campaigns():
 
 def run():
     DATA_DIR.mkdir(parents=True, exist_ok=True)
+    pricing_config = enterprise_pricing_config()
     state_path = DATA_DIR / "brain-state.json"
     prior = read_json(state_path, {})
     domain = (os.getenv("SHOPIFY_STORE_DOMAIN") or "").strip().removeprefix("https://").removeprefix("http://").strip("/")
@@ -430,7 +455,10 @@ def run():
     compare_at_removed = drafted_count = 0
     fix_errors = []
     sourcing_audit = {"image_checked":0,"missing_or_broken_images":0,"verified_out_of_stock":0,"drafted":[],"draft_failures":[]}
-    pricing_audit = {"variants_checked":0,"cost_verified":0,"net_profit_verified":0,"price_changes":0,"compare_at_unverified_removed":0}
+    pricing_audit = {"variants_checked":0,"cost_verified":0,"net_profit_verified":0,"net_profit_total_eur":0.0,
+        "average_net_profit_eur":None,"average_net_margin_percent":None,"below_min_margin_count":0,
+        "min_net_margin_percent":None,"price_changes":0,"compare_at_unverified_removed":0,
+        "config":pricing_config}
     products, source = [], "public_products_json"
     issues_before = []
     if domain:
@@ -467,9 +495,26 @@ def run():
                     variants = (p.get("variants") or {}).get("nodes",[])
                     for variant in variants:
                         pricing_audit["variants_checked"] += 1
-                        unit_cost = (((variant.get("inventoryItem") or {}).get("unitCost") or {}).get("amount"))
-                        if unit_cost is not None:
+                        cost = (variant.get("inventoryItem") or {}).get("unitCost") or {}
+                        unit_cost = cost.get("amount")
+                        price = variant.get("price")
+                        currency = str(cost.get("currencyCode") or "").upper()
+                        try:
+                            price, unit_cost = float(price), float(unit_cost)
+                        except (TypeError, ValueError):
+                            continue
+                        if price > 0 and unit_cost >= 0 and currency == "EUR":
                             pricing_audit["cost_verified"] += 1
+                            shipping = pricing_config["DE_SHIPPING_COST_UNDER_50_EUR"] if price < pricing_config["DE_FREE_SHIPPING_THRESHOLD_EUR"] else 0.0
+                            payment_fee = price * pricing_config["PAYMENT_FEE_PERCENT"] / 100.0 + pricing_config["PAYMENT_FEE_FIXED_EUR"]
+                            net_profit = price - unit_cost - shipping - payment_fee
+                            margin = net_profit / price * 100.0
+                            pricing_audit["net_profit_verified"] += 1
+                            pricing_audit["net_profit_total_eur"] += net_profit
+                            pricing_audit["below_min_margin_count"] += int(margin < pricing_config["MIN_NET_MARGIN_PERCENT"])
+                            pricing_audit["min_net_margin_percent"] = margin if pricing_audit["min_net_margin_percent"] is None else min(pricing_audit["min_net_margin_percent"], margin)
+                            pricing_audit.setdefault("_margins", []).append(margin)
+                            pricing_audit.setdefault("_profits", []).append(net_profit)
                     counts = fix_product(p, token, domain, handle_updates.get(str(p.get("id") or "")))
                     fixed += counts["price_variants_fixed"]
                     compare_at_removed += counts["compare_at_prices_removed"]
@@ -480,6 +525,11 @@ def run():
                     handles_cleaned += counts["handles_cleaned"]
                     products_cleaned += int(counts["product_cleaned"])
                     fix_errors.extend({"product_id":p.get("id"),"reason":reason} for reason in counts["fix_errors"])
+                if pricing_audit["net_profit_verified"]:
+                    pricing_audit["average_net_profit_eur"] = round(pricing_audit["net_profit_total_eur"] / pricing_audit["net_profit_verified"], 2)
+                    pricing_audit["average_net_margin_percent"] = round(sum(pricing_audit.pop("_margins", [])) / pricing_audit["net_profit_verified"], 2)
+                    pricing_audit["net_profit_total_eur"] = round(pricing_audit["net_profit_total_eur"], 2)
+                    pricing_audit.pop("_profits", None)
         except HTTPError as exc:
             admin_status = "authentication_required" if exc.code in (401,403) else f"http_{exc.code}"
         except Exception as exc:

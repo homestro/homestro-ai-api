@@ -93,7 +93,13 @@ function registerMarketingPilot(app,{graphql,apiKey,env=process.env,getCredentia
     }
     let publisher={status:'paused',posts:[]};
     if(current.worker&&current.worker.cfg.workerEnabled&&current.worker.cfg.publishingEnabled){
-      publisher=await current.worker.tick();
+      const posts=[];let last={status:'no_eligible_post',posts:[]};
+      for(let i=0;i<2;i++){
+        last=await current.worker.tick();
+        if(Array.isArray(last?.posts))posts.push(...last.posts);
+        if(last?.status!=='published')break;
+      }
+      publisher={...last,status:posts.length?'published':last?.status||'no_eligible_post',posts};
     }
     return {status:'ready',preparation,publisher};
   }};

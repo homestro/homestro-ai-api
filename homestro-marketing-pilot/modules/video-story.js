@@ -1,4 +1,4 @@
-const clean=v=>String(v||'').replace(/<[^>]*>/g,' ').replace(/[{}\\]/g,'').replace(/\s+/g,' ').trim();
+const clean=v=>String(v||'').replace(/<[^>]*>/g,' ').replace(/[{}\\]/g,'').replace(/\bklarna\b/gi,'').replace(/\s+/g,' ').trim();
 export function wrapStoryText(value,width=29,maxLines=2) {
   const lines=[];let line='';
   for(const word of clean(value).split(' ').filter(Boolean)) {
