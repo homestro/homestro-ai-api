@@ -31,6 +31,8 @@ from adtech_pilot.product_selection import select_cost_candidates  # noqa: E402
 logger = logging.getLogger("homestro.agents.product_hunter")
 _TREND_AUDIT_KIND = "product_trend_queue"
 _TREND_MEMORY_CACHE: tuple[datetime, dict[str, Any]] | None = None
+_MARKETING_BLOCKED_PRODUCT_IDS = {"16104461336958"}
+_MARKETING_BLOCKED_TAGS = {"no-ads", "banned", "skip-marketing"}
 _TREND_STOPWORDS = {
     "aber", "alle", "auch", "dass", "dein", "deine", "dieser", "dieses",
     "eine", "einer", "eines", "fuer", "from", "home", "ihre", "jetzt",
@@ -681,6 +683,27 @@ def _rank_active_shopify_products(
     for raw in products:
         if not isinstance(raw, dict) or str(raw.get("status", "")).upper() != "ACTIVE":
             continue
+        product_id = str(raw.get("id") or "").rsplit("/", 1)[-1]
+        tags = raw.get("tags") or []
+        if product_id in _MARKETING_BLOCKED_PRODUCT_IDS or any(
+            str(tag).strip().casefold() in _MARKETING_BLOCKED_TAGS for tag in tags
+        ):
+            continue
+        state_path = Path(os.getenv("HOMESTRO_PRODUCT_STATE_PATH", "/data/homestro-product-state.json"))
+        if state_path.exists():
+            try:
+                local_state = json.loads(state_path.read_text(encoding="utf-8"))
+                records = local_state if isinstance(local_state, list) else local_state.get("products", []) if isinstance(local_state, dict) else []
+                row = next((item for item in records if isinstance(item, dict) and
+                            str(item.get("id") or item.get("product_id") or "").rsplit("/", 1)[-1] == product_id), None)
+                if row is None and isinstance(local_state, dict):
+                    row = local_state.get(product_id)
+                if isinstance(row, dict) and (row.get("rejected") is True or row.get("disabled") is True or
+                        str(row.get("status") or "").casefold() in {"rejected", "disabled"}):
+                    continue
+            except (OSError, json.JSONDecodeError, AttributeError, TypeError):
+                logger.error("product_hunter_local_product_state_unreadable")
+                continue
         # onlineStoreUrl is populated by Shopify for products published to the
         # Online Store sales channel; drafts and unpublished active items stay out.
         if not str(raw.get("onlineStoreUrl") or "").strip():

@@ -27,6 +27,9 @@ const {registerMsHandwerkLeadsDryRun}=require('./ms-handwerk-leads-dry-run');
 const {registerMsGoogleBusiness}=require('./ms-google-business');
 const {registerMsMetaBusiness}=require('./ms-meta-business');
 const {registerGoogleOrganicFeed}=require('./google-organic-feed');
+const {registerGmcSync,state:gmcSyncState}=require('./gmc-sync');
+const {registerMetaCatalogSync,state:metaCatalogSyncState}=require('./meta-catalog-sync');
+const {registerShopifyOrderFeedback}=require('./shopify-order-feedback');
 const {registerShopOptimizer}=require('./shop-optimizer');
 const {registerShopifyCustomerChat}=require('./shopify-customer-chat');
 const cors=require('cors');
@@ -91,6 +94,9 @@ const googleBusiness=registerMsGoogleBusiness(app,{apiKey,buildDraft});
 registerMsHandwerkOrganic(app,apiKey,{googleBusiness,metaBusiness:msMetaBusiness});
 registerMsHandwerkLeadsDryRun(app);
 registerGoogleOrganicFeed(app,shopifyGraphQL,{getPilotFeed:async()=>{const pilot=await marketingPilot.ready;if(!pilot?.enabled||!pilot.feedXML)throw new Error('Pilot feed unavailable');return pilot.feedXML();}});
+registerGmcSync(app,{graphql:shopifyGraphQL,apiKey});
+registerMetaCatalogSync(app,{graphql:shopifyGraphQL,apiKey});
+const orderFeedback=registerShopifyOrderFeedback(app,{apiKey});
 registerSupplierQuoteBridge(app,{apiKey,graphql:shopifyGraphQL,getToken:getClientToken});
 async function sidekick(req,res,next){try{req.sidekick=await getRequestToken(req);next();}catch(e){res.set('X-Shopify-Retry-Invalid-Session-Request','1');res.status(e.status||401).json({ok:false,error:e.message});}}
 // SHOPIFY OAUTH INSTALL FLOW
@@ -1653,6 +1659,7 @@ app.get('/api/brain/status',async(_req,res)=>{
   const state=JSON.parse(await brainFs.readFile(brainDataDir+'/brain-state.json','utf8'));
   const diagnostics=JSON.parse(await brainFs.readFile(brainDataDir+'/store-diagnostics.json','utf8'));
   let publisherStatus={};try{publisherStatus=await marketingPilot.getStatus?.()||{};}catch{}
+  let orderFeedbackStatus={status:'unavailable',ad_spend_eur:0};try{orderFeedbackStatus={status:'ready',...await orderFeedback.summary()};}catch{}
   const posts=Array.isArray(publisherStatus.last_post_ids)&&publisherStatus.last_post_ids.length
    ?publisherStatus.last_post_ids:(Array.isArray(state.last_post_ids)?state.last_post_ids:[]);
   const publisherEnabled=process.env.PILOT_WORKER_ENABLED==='true'&&process.env.PILOT_PUBLISH_ENABLED==='true';
@@ -1660,7 +1667,10 @@ app.get('/api/brain/status',async(_req,res)=>{
    status:'ACTIVE',modules:{
     store_doctor:{status:state.admin_auth==='authenticated'?'ACTIVE':'DEGRADED',admin_auth:state.admin_auth,price_fixes:state.price_fixes||0,issues_remaining:diagnostics.issues_remaining||0},
     content_publisher:{status:publisherEnabled?'ACTIVE':'PAUSED',worker_enabled:process.env.PILOT_WORKER_ENABLED==='true',publishing_enabled:process.env.PILOT_PUBLISH_ENABLED==='true',last_cycle:brainLastCycle?.marketing_cycle?.publisher?.status||state.last_cycle_status||brainLastCycle?.marketing_cycle?.status||null,last_cycle_at:brainLastCycle?.completed_at||state.last_cycle_at||null,last_cycle_reason:brainLastCycle?.marketing_cycle?.publisher?.reason||state.last_cycle_reason||null},
-    roas_brain:{status:'READY_FOR_PERFORMANCE_DATA',ad_spend_eur:0.00}
+   roas_brain:{status:'READY_FOR_PERFORMANCE_DATA',ad_spend_eur:0.00},
+    merchant_center:{status:gmcSyncState.status,last_run:gmcSyncState.lastRun,products_synced:gmcSyncState.productsSynced,last_error:gmcSyncState.lastError,ad_spend_eur:0.00},
+    meta_catalog:{status:metaCatalogSyncState.status,last_run:metaCatalogSyncState.lastRun,products_synced:metaCatalogSyncState.productsSynced,last_error:metaCatalogSyncState.lastError,ad_spend_eur:0.00},
+    order_feedback:orderFeedbackStatus
    },
    products_synced:state.products_synced||0,diagnostics_issues_found:diagnostics.issues_found||0,diagnostics_issues_remaining:diagnostics.issues_remaining||0,
    price_fixes:state.price_fixes||0,products_cleaned_count:state.products_cleaned_count||0,

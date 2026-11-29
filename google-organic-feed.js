@@ -1,6 +1,7 @@
 'use strict';
+const {isMarketingProductEligible}=require('./ecosystem-product-policy');
 function esc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));}
-const QUERY='query GoogleOrganicFeed($after:String){products(first:100,after:$after,query:"status:active"){nodes{id title handle description productType tags onlineStoreUrl vendor featuredMedia{... on MediaImage{image{url}}} variants(first:100){nodes{id title price availableForSale sku}}}pageInfo{hasNextPage endCursor}}}';
+const QUERY='query GoogleOrganicFeed($after:String){products(first:100,after:$after,query:"status:active"){nodes{id status title handle description productType tags onlineStoreUrl vendor featuredMedia{... on MediaImage{image{url}}} variants(first:100){nodes{id title price availableForSale sku}}}pageInfo{hasNextPage endCursor}}}';
 function shopifyJpegUrl(raw){
  try{const u=new URL(String(raw||''));if(u.hostname!=='cdn.shopify.com'&&!(u.hostname==='homestro.de'&&u.pathname.startsWith('/cdn/shop/')))return null;u.searchParams.set('format','jpg');u.searchParams.set('width','1080');return u.href;}catch{return null;}
 }
@@ -35,6 +36,7 @@ async function googleOrganicXml(graphql){
  }while(true);
  const items=[];
  for(const p of products){
+  if(!isMarketingProductEligible(p))continue;
   const image=shopifyJpegUrl(p.featuredMedia?.image?.url);if(!p.onlineStoreUrl||!image)continue;
   for(const v of p.variants?.nodes||[]){
    if(!v.availableForSale||Number(v.price)<=0)continue;
