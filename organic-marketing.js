@@ -74,7 +74,7 @@ function buildOrganicDraft(product, channel='facebook'){
   const hashtags=categoryHashtags(product).join(' ');
   const hook=problemSolutionHook(product);
   const linkLine=channel==='instagram'?'Produktdetails über den Link im Profil.':`Produktdetails: ${url.href}`;
-  const cta='Jetzt entdecken auf homestro.de – bequem mit PayPal & Klarna.';
+  const cta='Jetzt auf homestro.de entdecken.';
   return {productId:String(product.id||''),channel,status:'draft_queued',caption:`${hook}\n\n${benefits}\n\n${formatted}\n${linkLine}\n\n${hashtags}\n\n${cta}`,trackedUrl:url.href,imageUrl:image.href,requiresReview:true,published:false,paidAds:false,aiRequests:0,hashtags};
 }
 module.exports={buildOrganicDraft,categoryHashtags,benefitLines};
