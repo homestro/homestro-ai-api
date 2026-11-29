@@ -20,15 +20,6 @@ function registerMarketingPilot(app,{graphql,apiKey,env=process.env,getCredentia
     if(!env.DATABASE_URL){state={enabled:false,reason:'DATABASE_URL_MISSING'};console.log('[organic-pilot-v2] '+JSON.stringify(state));return null;}
     try {
       const importTracked=async specifier=>{try{return await import(specifier);}catch(error){error.pilotModule=specifier;throw error;}};
-      const moduleImports=['./modules/site-tracking-check.js','./modules/operations.js','./modules/openai-health.js','./modules/catalog-brain.js',
-        './modules/source-localizer.js','./modules/imported-media.js','./modules/generative-video.js','./modules/meta-audience-check.js','express','node:path','node:crypto',
-        './modules/core.js','./modules/localization.js','./modules/store.js','./modules/shopify.js','./modules/media.js','./modules/approved-assets.js',
-        './modules/ingestion.js','./modules/meta.js','./modules/worker.js','./modules/feed.js','./modules/trends.js','./modules/feed-refresh.js',
-        './modules/seo-publication.js','./modules/editorial.js','./modules/review.js','./modules/autonomy.js','./modules/social.js',
-        './modules/tiktok-recovery-probe.js','./modules/tiktok-validation.js','./modules/social-review.js','./modules/social-connection.js',
-        './modules/publishing-policy.js','./modules/growth-report.js','./modules/seo-articles.js','./modules/content-plan.js','./modules/tracking.js',
-        './modules/seo-guides.js','./modules/performance.js','./modules/ads-readiness.js','./modules/ads-sales-plan.js'];
-      for(const specifier of moduleImports)await importTracked(specifier);
       const [{default:pg},{attachMarketing},{config},{prepareExistingInputs},{createSourceLocalizer}]=await Promise.all([
         importTracked('pg'),importTracked('./modules/index.js'),importTracked('./modules/core.js'),importTracked('./modules/bridge.js'),importTracked('./modules/source-localizer.js')]);
       const pool=new pg.Pool({connectionString:env.DATABASE_URL,max:5,connectionTimeoutMillis:10000,query_timeout:15000});

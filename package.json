@@ -11,7 +11,7 @@
     "test:marketing": "node --test homestro-marketing-pilot/test/*.test.js"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "dependencies": {
     "cors": "^2.8.5",
