@@ -120,7 +120,7 @@ def admin_token(domain):
 def admin_catalog(token, domain):
     query = """query ActiveProducts($after:String) {
       products(first:250,after:$after,query:"status:active") {
-        nodes { id title handle status productType onlineStoreUrl tags featuredMedia { ... on MediaImage { image { url } } } variants(first:250) {
+        nodes { id title handle status updatedAt descriptionHtml productType onlineStoreUrl tags featuredMedia { ... on MediaImage { image { url } } } variants(first:250) {
           nodes { id price compareAtPrice availableForSale inventoryQuantity inventoryPolicy inventoryItem { unitCost { amount currencyCode } } }
         } }
         pageInfo { hasNextPage endCursor }
@@ -161,6 +161,54 @@ def infer_product_type(product):
             return category
     return "Alltag & Haushalt"
 
+def clean_retail_title(value):
+    text = str(value or "")
+    text = re.sub(r"[™®©]", "", text)
+    text = re.sub(r"(?i)\b(?:new|hot sale|flash sale|best seller|free shipping|dropshipping)\b", "", text)
+    text = "".join(ch for ch in text if unicodedata.category(ch) not in {"So", "Sk"})
+    return re.sub(r"\s+", " ", re.sub(r"[|_]{1,}", " ", text)).strip(" -–—|")[:120].strip()
+
+def structured_german_description(product, title):
+    raw = str(product.get("descriptionHtml") or "")
+    text = re.sub(r"(?i)<\s*(?:br|/p|/li|/div|/h[1-6])\s*>", "\n", raw)
+    text = re.sub(r"<[^>]+>", " ", text)
+    text = html_unescape(text)
+    text = re.sub(r"\bKlarna\b", "", text, flags=re.I)
+    sentences = []
+    for part in re.split(r"[\n.!?]+", text):
+        fact = re.sub(r"\s+", " ", part).strip(" •–-:;")
+        if len(fact) >= 18 and not re.search(r"(?i)\b(?:klarna|★★★★★|best seller|garantiert|heilt|medizinisch)\b", fact):
+            if fact.casefold() not in {item.casefold() for item in sentences}:
+                sentences.append(fact[:220])
+    if len(sentences) < 3:
+        return raw
+    hook = sentences[0]
+    benefits = sentences[1:5]
+    items = "".join("<li>" + html_escape(item) + "</li>" for item in benefits)
+    return ("<p>" + html_escape(hook) + "</p><ul>" + items + "</ul>"
+        "<p>Versand in Deutschland: 6,99 € unter 50 € Bestellwert, ab 50 € kostenfrei. "
+        "30 Tage Rückgaberecht.</p>")
+
+def html_unescape(value):
+    import html
+    return html.unescape(str(value or ""))
+
+def html_escape(value):
+    import html
+    return html.escape(str(value or ""), quote=True)
+
+def minimum_price_for_margin(unit_cost, config):
+    fee = float(config["PAYMENT_FEE_PERCENT"]) / 100.0
+    margin = float(config["MIN_NET_MARGIN_PERCENT"]) / 100.0
+    denominator = 1.0 - fee - margin
+    if denominator <= 0:
+        return None
+    threshold = float(config["DE_FREE_SHIPPING_THRESHOLD_EUR"])
+    fixed = float(config["PAYMENT_FEE_FIXED_EUR"])
+    under = (float(unit_cost) + float(config["DE_SHIPPING_COST_UNDER_50_EUR"]) + fixed) / denominator
+    raw = under if under < threshold else max(threshold, (float(unit_cost) + fixed) / denominator)
+    return round((int(raw * 100 + 0.999999)) / 100.0, 2)
+
 def clean_handle(title, product_id, reserved):
     value = str(title or "").casefold().replace("ä","ae").replace("ö","oe").replace("ü","ue").replace("ß","ss").replace("™"," ")
     value = unicodedata.normalize("NFKD", value)
@@ -176,10 +224,8 @@ def plan_handle_updates(products):
     updates = {}
     for product in products:
         old = str(product.get("handle") or "")
-        if re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", old):
-            continue
         reserved.discard(old)
-        new = clean_handle(product.get("title"), product.get("id"), reserved)
+        new = clean_handle(clean_retail_title(product.get("title")), product.get("id"), reserved)
         reserved.add(new)
         if new != old:
             updates[str(product.get("id") or "")] = new
@@ -204,7 +250,11 @@ def product_id_number(product):
 
 def is_marketing_blocked(product):
     tags = {str(tag).strip().casefold() for tag in (product.get("tags") or [])}
-    if product_id_number(product) == "16104461336958" or bool(tags & {"no-ads","banned","skip-marketing"}):
+    status = str(product.get("status") or "").upper()
+    title = str(product.get("title") or "")
+    if (status and status != "ACTIVE") or product_id_number(product) == "16104461336958" or \
+       bool(tags & {"no-ads","banned","skip-marketing","homestro-ai-rejected"}) or \
+       re.search(r"badebürste|hundebürste|katzenbürste|fellbürste|grooming\s+brush", title, re.I):
         return True
     try:
         local = json.loads(PRODUCT_STATE_PATH.read_text("utf-8"))
@@ -276,18 +326,56 @@ def draft_product(product, token, domain):
     except Exception as exc:
         return {"status":"failed","reason":str(exc)[:100] or "SHOPIFY_DRAFT_FAILED"}
 
-def fix_product(product, token, domain, new_handle=None):
+def fix_product(product, token, domain, new_handle=None, pricing_config=None):
     pid = product.get("id")
+    live = shopify_graphql("query RecheckProduct($id:ID!){product(id:$id){id status tags}}", {"id":pid}, token, domain).get("product") or {}
+    if str(live.get("status") or "").upper() != "ACTIVE" or is_marketing_blocked(live):
+        return {"price_variants_fixed":0,"compare_at_prices_removed":0,"price_changes":0,"obsolete_tags_removed":0,
+            "product_type_filled":0,"handles_cleaned":0,"product_cleaned":False,"fix_errors":["PRODUCT_NO_LONGER_ELIGIBLE"]}
     variants = (product.get("variants") or {}).get("nodes", [])
-    invalid = []
+    variant_updates = []
+    compare_at_ids = set()
+    price_targets = {}
+    pricing_config = pricing_config or enterprise_pricing_config()
     for variant in variants:
-        # No 30-day verified price-history ledger exists in this app. Clear every
-        # compare-at anchor instead of presenting an unverified reference price.
+        patch = {"id":variant["id"]}
+        changed = False
+        # No verified reference-price history exists; remove every compare-at anchor.
         if variant.get("compareAtPrice") is not None:
-            invalid.append({"id":variant["id"], "compareAtPrice":None})
+            patch["compareAtPrice"] = None
+            compare_at_ids.add(str(variant["id"]))
+            changed = True
+        cost = (variant.get("inventoryItem") or {}).get("unitCost") or {}
+        try:
+            unit_cost = float(cost.get("amount"))
+            current_price = float(variant.get("price"))
+        except (TypeError, ValueError):
+            unit_cost = current_price = None
+        if unit_cost is not None and current_price is not None and str(cost.get("currencyCode") or "").upper() == "EUR":
+            target = minimum_price_for_margin(unit_cost, pricing_config)
+            if target is not None and target > current_price + 0.0001:
+                patch["price"] = f"{target:.2f}"
+                price_targets[str(variant["id"])] = target
+                changed = True
+        if changed:
+            variant_updates.append(patch)
     errors = []
     fixed_count = 0
-    if invalid:
+    current_by_id = {}
+    remaining_ids = {str(row["id"]) for row in variant_updates}
+    requested = set(remaining_ids)
+    def incomplete(row, live_row):
+        if not live_row:
+            return True
+        variant_id = str(row["id"])
+        target = price_targets.get(variant_id)
+        if target is not None:
+            try:
+                if abs(float(live_row.get("price")) - target) > 0.011: return True
+            except (TypeError, ValueError): return True
+        if variant_id in compare_at_ids and live_row.get("compareAtPrice") is not None: return True
+        return False
+    if variant_updates:
         mutation = """mutation FixAnchors($productId:ID!,$variants:[ProductVariantsBulkInput!]!) {
           productVariantsBulkUpdate(productId:$productId,variants:$variants) {
             productVariants { id price compareAtPrice } userErrors { field message }
@@ -297,18 +385,14 @@ def fix_product(product, token, domain, new_handle=None):
           product(id:$id) { variants(first:250) { nodes { id price compareAtPrice } } }
         }"""
         try:
-            result = shopify_graphql(mutation, {"productId":pid,"variants":invalid}, token, domain)
+            result = shopify_graphql(mutation, {"productId":pid,"variants":variant_updates}, token, domain)
             payload = result.get("productVariantsBulkUpdate") or {}
             if payload.get("userErrors"):
                 errors.append("PRICE_FIX_REJECTED")
             verified = shopify_graphql(verify_query, {"id":pid}, token, domain)
             current = (((verified.get("product") or {}).get("variants") or {}).get("nodes") or [])
             current_by_id = {str(row.get("id")):row for row in current}
-            requested = {str(row["id"]) for row in invalid}
-            remaining = [row for row in invalid if
-                str(row["id"]) not in current_by_id or risky_compare_anchor(
-                    current_by_id[str(row["id"])].get("price"),
-                    current_by_id[str(row["id"])].get("compareAtPrice"))]
+            remaining = [row for row in variant_updates if incomplete(row, current_by_id.get(str(row["id"])))]
             if remaining:
                 retry = shopify_graphql(mutation, {"productId":pid,"variants":remaining}, token, domain)
                 if (retry.get("productVariantsBulkUpdate") or {}).get("userErrors"):
@@ -316,10 +400,7 @@ def fix_product(product, token, domain, new_handle=None):
                 verified = shopify_graphql(verify_query, {"id":pid}, token, domain)
                 current = (((verified.get("product") or {}).get("variants") or {}).get("nodes") or [])
                 current_by_id = {str(row.get("id")):row for row in current}
-            remaining_ids = {str(row["id"]) for row in invalid if
-                str(row["id"]) not in current_by_id or risky_compare_anchor(
-                    current_by_id[str(row["id"])].get("price"),
-                    current_by_id[str(row["id"])].get("compareAtPrice"))}
+            remaining_ids = {str(row["id"]) for row in variant_updates if incomplete(row, current_by_id.get(str(row["id"])))}
             fixed_count = len(requested - remaining_ids)
             for variant in variants:
                 live = current_by_id.get(str(variant.get("id")))
@@ -333,10 +414,17 @@ def fix_product(product, token, domain, new_handle=None):
 
     tags = [str(t) for t in (product.get("tags") or [])]
     clean = [t for t in tags if t not in {"⚠️-chybi-foto","⚠️-nizka-cena"}]
+    if "homestro-ai-processed" not in {t.casefold() for t in clean}: clean.append("homestro-ai-processed")
+    title = str(product.get("title") or "")
+    new_title = clean_retail_title(title)
     product_type = str(product.get("productType") or "").strip()
-    new_type = infer_product_type(product) if not product_type else product_type
+    new_type = infer_product_type(product) if not product_type or re.search(r"[>/|]", product_type) else product_type
+    description_html = structured_german_description(product, new_title)
     metadata = {"id":pid}
-    changed_type = not product_type
+    if new_title and new_title != title: metadata["title"] = new_title
+    if description_html and description_html != str(product.get("descriptionHtml") or ""):
+        metadata["descriptionHtml"] = description_html
+    changed_type = new_type != product_type
     if changed_type:
         metadata["productType"] = new_type
     changed_handle = bool(new_handle and new_handle != product.get("handle"))
@@ -365,7 +453,10 @@ def fix_product(product, token, domain, new_handle=None):
         except Exception as exc:
             errors.append(str(exc)[:100] or "PRODUCT_METADATA_FIX_FAILED")
 
-    return {"price_variants_fixed":fixed_count,"compare_at_prices_removed":fixed_count,
+    removed_count = len(compare_at_ids - remaining_ids)
+    price_changed_count = sum(1 for variant_id,target in price_targets.items() if
+        variant_id in current_by_id and abs(float(current_by_id[variant_id].get("price") or 0)-target) < 0.011)
+    return {"price_variants_fixed":fixed_count,"compare_at_prices_removed":removed_count,"price_changes":price_changed_count,
         "obsolete_tags_removed":int(saved_metadata and clean != tags),
         "product_type_filled":int(saved_metadata and changed_type),
         "handles_cleaned":int(saved_metadata and changed_handle),
@@ -490,7 +581,23 @@ def run():
                         sourcing_audit["draft_failures"].append({"product_id":p.get("id"),"reason":drafted.get("reason")})
                 issues_before = diagnostics(products)
                 safe_products = [p for p in products if str(p.get("status") or "").upper()=="ACTIVE" and not is_marketing_blocked(p)]
-                handle_updates = plan_handle_updates(safe_products)
+                manifest_path = DATA_DIR / "shopify-processed-products.json"
+                manifest = read_json(manifest_path, {"schema_version":1,"products":{}})
+                if not isinstance(manifest, dict): manifest = {"schema_version":1,"products":{}}
+                manifest_rows = manifest.get("products")
+                if not isinstance(manifest_rows, dict): manifest_rows = {}
+                for product in safe_products:
+                    pid = str(product.get("id") or "")
+                    tags = {str(tag).strip().casefold() for tag in product.get("tags") or []}
+                    if "homestro-ai-processed" in tags and pid not in manifest_rows:
+                        manifest_rows[pid] = {"status":"previously_processed_tag","updated_at":product.get("updatedAt")}
+                eligible_batch = [p for p in safe_products if str(p.get("id") or "") not in manifest_rows and
+                    "homestro-ai-processed" not in {str(tag).strip().casefold() for tag in p.get("tags") or []}][:15]
+                batch_ids = {str(p.get("id") or "") for p in eligible_batch}
+                manifest["products"] = manifest_rows
+                manifest["updated_at"] = now_iso()
+                atomic_json(manifest_path, manifest)
+                handle_updates = plan_handle_updates(eligible_batch)
                 for p in safe_products:
                     variants = (p.get("variants") or {}).get("nodes",[])
                     for variant in variants:
@@ -515,11 +622,20 @@ def run():
                             pricing_audit["min_net_margin_percent"] = margin if pricing_audit["min_net_margin_percent"] is None else min(pricing_audit["min_net_margin_percent"], margin)
                             pricing_audit.setdefault("_margins", []).append(margin)
                             pricing_audit.setdefault("_profits", []).append(net_profit)
-                    counts = fix_product(p, token, domain, handle_updates.get(str(p.get("id") or "")))
+                    if str(p.get("id") or "") in batch_ids:
+                        counts = fix_product(p, token, domain, handle_updates.get(str(p.get("id") or "")), pricing_config)
+                        if not counts["fix_errors"]:
+                            verify = shopify_graphql("query VerifyProcessedProduct($id:ID!){product(id:$id){id status updatedAt tags}}", {"id":p["id"]}, token, domain).get("product") or {}
+                            if str(verify.get("status") or "").upper() == "ACTIVE" and not is_marketing_blocked(verify):
+                                manifest_rows[str(p["id"])] = {"status":"processed","updated_at":verify.get("updatedAt"),"title":p.get("title")}
+                                atomic_json(manifest_path, {"schema_version":1,"updated_at":now_iso(),"products":manifest_rows})
+                    else:
+                        counts = {"price_variants_fixed":0,"compare_at_prices_removed":0,"obsolete_tags_removed":0,
+                                  "product_type_filled":0,"handles_cleaned":0,"product_cleaned":False,"fix_errors":[]}
                     fixed += counts["price_variants_fixed"]
                     compare_at_removed += counts["compare_at_prices_removed"]
                     pricing_audit["compare_at_unverified_removed"] += counts["compare_at_prices_removed"]
-                    pricing_audit["price_changes"] += 0
+                    pricing_audit["price_changes"] += counts.get("price_changes", 0)
                     cleaned += counts["obsolete_tags_removed"]
                     types_filled += counts["product_type_filled"]
                     handles_cleaned += counts["handles_cleaned"]
@@ -550,6 +666,8 @@ def run():
         "sourcing_audit":sourcing_audit,"pricing_audit":pricing_audit,"products_drafted":drafted_count,
         "obsolete_tags_removed":cleaned,"product_types_filled":types_filled,
         "handles_cleaned":handles_cleaned,"fix_errors":fix_errors,
+        "shopify_batch_writeback":{"batch_limit":15,"eligible_this_cycle":len(eligible_batch) if admin_status=="authenticated" else 0,
+            "processed_manifest":str(DATA_DIR / "shopify-processed-products.json")},
         "admin_auth":admin_status,"admin_credential_source":admin_source,
         "issues":issues_after
     })
@@ -578,6 +696,8 @@ def run():
         "price_fixes":fixed,"obsolete_tags_removed":cleaned,"products_cleaned_count":products_cleaned,
         "compare_at_prices_removed":compare_at_removed,"products_drafted":drafted_count,"sourcing_audit":sourcing_audit,"pricing_audit":pricing_audit,
         "product_types_filled":types_filled,"handles_cleaned":handles_cleaned,
+        "shopify_batch_writeback":{"batch_limit":15,"eligible_this_cycle":len(eligible_batch) if admin_status=="authenticated" else 0,
+            "processed_manifest":str(DATA_DIR / "shopify-processed-products.json")},
         "issues_fixed_this_run":max(0,len(issues_before)-len(issues_after)),"admin_auth":admin_status,
         "catalog_source":source,"selected_product":candidate.get("title") if candidate else None,
         "selected_product_id":candidate.get("id") if candidate else None,

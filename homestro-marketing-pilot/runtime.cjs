@@ -91,23 +91,30 @@ function registerMarketingPilot(app,{graphql,apiKey,env=process.env,getCredentia
     const current=await ready;
     if(!current?.enabled)return {status:'marketing_disabled',reason:state.reason||'MARKETING_RUNTIME_NOT_READY',error_code:state.errorCode||null,
       preparation:{status:'not_run'},publisher:{status:'disabled',reason:state.reason||'MARKETING_RUNTIME_NOT_READY',posts:[]}};
+    const withStageTimeout=(promise,stage)=>{
+      let timer;
+      return Promise.race([promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Object.assign(new Error(stage+'_TIMEOUT'),{code:stage+'_TIMEOUT'})),180000);})])
+        .finally(()=>clearTimeout(timer));
+    };
     let preparation={status:'no_selected_active_product'};
     const productId=String(brainResult?.selected_product_id||'');
     if(/^gid:\/\/shopify\/Product\/\d+$/.test(productId)){
-      preparation=await current.processProduct(productId,{freeOnly:true});
+      try{preparation=await withStageTimeout(current.processProduct(productId,{freeOnly:true}),'REEL_RENDER');}
+      catch(error){preparation={processed:0,status:'timed_out',reason:error?.code||'REEL_RENDER_TIMEOUT',assetFormat:null,videoURL:null,queuedPostIds:[]};}
     }
     let publisher={status:'paused',posts:[]};
-    if(current.worker&&current.worker.cfg.workerEnabled&&current.worker.cfg.publishingEnabled){
+    if(current.worker&&current.worker.cfg.workerEnabled&&current.worker.cfg.publishingEnabled&&
+      preparation.status==='draft_queued'&&preparation.assetFormat==='reels'&&preparation.videoURL&&Array.isArray(preparation.queuedPostIds)){
       const posts=[];let last={status:'no_eligible_post',posts:[]};
-      for(let i=0;i<2;i++){
-        last=await current.worker.tick();
+      for(const postId of preparation.queuedPostIds.slice(0,2)){
+        try{last=await withStageTimeout(current.worker.tick(postId),'SOCIAL_PUBLISH');}
+        catch(error){last={status:'timed_out',reason:error?.code||'SOCIAL_PUBLISH_TIMEOUT',posts:[]};break;}
         if(Array.isArray(last?.posts))posts.push(...last.posts);
         if(last?.status!=='published')break;
       }
       publisher={...last,status:posts.length?'published':last?.status||'no_eligible_post',posts};
-    }
+    }else if(preparation.status==='timed_out')publisher={status:'not_started',reason:'REEL_RENDER_TIMEOUT',posts:[]};
     return {status:'ready',preparation,publisher};
   }};
 }
 module.exports={registerMarketingPilot,marketingGraphqlAllowed};
-

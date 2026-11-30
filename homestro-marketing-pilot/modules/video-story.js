@@ -1,7 +1,8 @@
 const clean=v=>String(v||'').replace(/<[^>]*>/g,' ').replace(/[{}\\]/g,'').replace(/\bklarna\b/gi,'').replace(/\s+/g,' ').trim();
-export function wrapStoryText(value,width=29,maxLines=2) {
+export function wrapStoryText(value,width=42,maxLines=2) {
   const lines=[];let line='';
-  for(const word of clean(value).split(' ').filter(Boolean)) {
+  for(let word of clean(value).split(' ').filter(Boolean)) {
+    if(word.length>width)word=word.slice(0,width-1)+'…';
     if(line&&(line+' '+word).length>width){lines.push(line);line='';if(lines.length>=maxLines)break;}
     line+=(line?' ':'')+word;
   }
@@ -22,16 +23,12 @@ export function storyAss(copy,script,duration) {
   const benefits=(copy.benefits||[]).map(x=>clean(x.text||x)).filter(Boolean);
   const evidence=clean([copy.title,copy.description,...benefits].join(' ')).toLowerCase();
   const candidate=clean(copy.hook);
-  const banned=/was\s+macht\s+.{1,120}\s+im\s+alltag\s+leichter|gate\s*b14/i;
+  const banned=/was\s+macht\s+.{1,120}\s+im\s+alltag\s+leichter|gate\s*b14|du\s+suchst\s+eine\s+praktische\s+lösung\s+rund\s+um|\bklarna\b/i;
   const hook=/loses fell|entwirren|fellpflege/.test(evidence)?'Loses Fell? Zeit für Pflege.':
     /aufbewahr|organisi|ordnung/.test(evidence)?'Mehr Ordnung im Alltag?':
     candidate&&!banned.test(candidate)?candidate:clean(script).split(/[.!?]/)[0]||copy.title;
   const headlines=[hook,benefits[0]||copy.title,benefits[1]||copy.title,'Jetzt bei Homestro entdecken'];
   const boundaries=[0,duration*.22,duration*.47,duration*.74,duration];
-  headlines.forEach((s,i)=>add(boundaries[i],boundaries[i+1],'Head',wrapStoryText(s,27,2)));
-  const words=clean(script).split(' ').filter(Boolean),groups=[];
-  for(let i=0;i<words.length;i+=5)groups.push(words.slice(i,i+5).join(' '));
-  const total=groups.reduce((n,x)=>n+x.length,0)||1;let used=0;
-  groups.forEach((text,i)=>{const start=duration*used/total;used+=text.length;add(start,i===groups.length-1?duration:duration*used/total,'Caption',wrapStoryText(text,30,2));});
+  headlines.forEach((s,i)=>add(boundaries[i],boundaries[i+1],'Head',wrapStoryText(s,24,2)));
   return head.concat(events).join('\n')+'\n';
 }

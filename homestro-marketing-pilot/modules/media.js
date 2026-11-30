@@ -24,13 +24,11 @@ export function shopifyJpegUrl(raw) {
 // not a language translation or a guarantee that a picture has no text.
 export function selectPhotos(photos,limit=4) {
   const supplierComparison=p=>/srovn[-_]?\d*/i.test(decodeURIComponent((new URL(p.url).pathname.split('/').pop()||'')));
-  const englishPromo=p=>/\b(?:before|after|before\s+and\s+after|gently\s+scrub|learning\s+machine|buy\s+now|free\s+shipping|best\s+seller|limited\s+offer|sale|off\s+today)\b/i.test(String(p.text||''));
-  const preferred=photos.filter(p=>!supplierComparison(p)&&!englishPromo(p)&&(p.words===null||p.words<=8));
-  const noComparison=photos.filter(p=>!supplierComparison(p));
+  const englishPromo=p=>/\b(?:boxed|finger\s+toothbrush|toothbrush|before|after|before\s+and\s+after|gently\s+scrub|learning\s+machine|buy\s+now|free\s+shipping|best\s+seller|limited\s+offer|sale|off\s+today|portable|waterproof|adjustable|wireless|easy\s+to\s+use)\b/i.test(String(p.text||''));
+  const clean=photos.filter(p=>!supplierComparison(p)&&!englishPromo(p));
+  const preferred=clean.filter(p=>p.words===null||p.words<=8);
   const byClarity=(a,b)=>(a.words??0)-(b.words??0);
-  const ranked=preferred.length?preferred:
-    noComparison.length?[...noComparison].sort((a,b)=>Number(englishPromo(a))-Number(englishPromo(b))||byClarity(a,b)):
-    [...photos].sort((a,b)=>Number(englishPromo(a))-Number(englishPromo(b))||byClarity(a,b));
+  const ranked=preferred.length?preferred.sort(byClarity):[...clean].sort(byClarity);
   return [...new Map(ranked.map(p=>[new URL(p.url).pathname,p])).values()].slice(0,Math.min(4,limit)).map(p=>p.url);
 }
 function run(bin,args,timeout=120000,cwd) {
@@ -80,15 +78,40 @@ function plain(value,max=1800) {
 function safeScript(value) {
   const s=plain(value,360).replace(/[\r\n]+/g,' ').replace(/-->/g,'—').trim();
   const words=s.split(/\s+/).filter(Boolean);
-  if(words.length<6 || words.length>28 || /was\s+macht\s+.{1,120}\s+im\s+alltag\s+leichter|gate\s*b14|\bklarna\b/i.test(s))fail('VIDEO_SCRIPT_INVALID');
+  if(words.length<6 || words.length>28 || /was\s+macht\s+.{1,120}\s+im\s+alltag\s+leichter|gate\s*b14|\bklarna\b|du\s+suchst\s+eine\s+praktische\s+lösung\s+rund\s+um/i.test(s))fail('VIDEO_SCRIPT_INVALID');
   return s;
 }
-function fallbackScript(product) {
-  const c=product.localized||{},title=plain(c.title||product.title||'dieses Produkt',100);
-  const benefit=plain(c.benefits?.[0]?.text||c.description||'',180);
-  const openings=['Kennst du das, wenn eine kleine Aufgabe unnötig Zeit kostet?','Manchmal hilft schon eine praktische Idee für den Alltag.','Für genau solche Momente gibt es eine einfache Lösung.','Kleine Alltagshilfe gesucht? Schau dir das hier an.','Warum kompliziert, wenn es auch praktisch geht?'];
+function productStory(product) {
+  const c=product.localized||{}, title=plain(c.title||product.title||'',120), details=plain(c.description||'',700);
+  const evidence=(title+' '+details+' '+plain(c.productType||product.productType||'',100)).toLowerCase();
   const seed=parseInt(hash(product.id||title).slice(0,8),16)||0;
-  return safeScript([openings[seed%openings.length],title,benefit].filter(Boolean).join(' ').split(/\s+/).slice(0,27).join(' '));
+  const cases=[
+    {test:/satin.?haube|schlaf.?haube|duschhaube|bonnet/i, hooks:['Nächtliches Haar-Chaos bei langem Haar?','Bleibt langes Haar nachts oft hängen?','Suchst du nachts mehr Schutz fürs Haar?'], benefits:['Satinfutter für die Nachtroutine','Für langes Haar und zum Duschen']},
+    {test:/kopfband für hunde|hund.*(beruhig|angst)|calming.*dog/i, hooks:['Bad, Reise oder Lärm – wird dein Hund unruhig?','Ist dein Hund bei Lärm schnell unruhig?','Ungewohnte Situationen stressen deinen Hund?'], benefits:['Wasserfestes Nylon laut Produktangabe','Für Alltag und Ausflüge mit Hund']},
+    {test:/schlafmaske|sleep mask/i, hooks:['Stört Licht deine Ruhepause?','Du möchtest es beim Ausruhen dunkler?','Licht im Zimmer hält dich wach?'], benefits:['3D-Form und verstellbarer Sitz','Lichtblockierend laut Produkttitel']},
+    {test:/kabel.*organizer|elektronik.?organizer|usb.*aufbewahrung/i, hooks:['Kabel und Ladegeräte lose in der Tasche?','Suchst du Ordnung für dein Zubehör?','Kleine Kabel – immer schwer zu finden?'], benefits:['Etui für Kabel und Ladezubehör','Kompakt für unterwegs']},
+    {test:/auto.?handyhalter|magsafe|lüftungs.?clip/i, hooks:['Das Navi rutscht während der Fahrt?','Wohin mit dem Smartphone im Auto?','Du willst dein Handy im Auto griffbereit?'], benefits:['Halterung für den Fahrzeugeinsatz','Für kompatible Smartphones']},
+    {test:/waschhandschuh|mikrofaser.*chenille/i, hooks:['Schonende Autopflege ist dir wichtig?','Staub und Schmutz am Auto?','Du möchtest dein Fahrzeug selbst reinigen?'], benefits:['Chenille-Mikrofaser laut Produkttitel','Doppelseitiger Waschhandschuh']},
+    {test:/katzen.*spielzeug|katzenspiel|cat toy/i, hooks:['Deine Katze braucht Abwechslung?','Suchst du Beschäftigung für deine Katze?','Wenn die Katze spielen möchte – was dann?'], benefits:['Interaktives Spielzeug in Fischform','Mit Futterspender laut Produkttitel']},
+    {test:/reisetasche|duffel|reise.*tasche/i, hooks:['Zu wenig Platz für den nächsten Ausflug?','Brauchst du eine Tasche für unterwegs?','Reisegepäck soll sich einfach verstauen lassen?'], benefits:['Faltbares Design laut Produkttitel','Für Reisen und Tagesausflüge']},
+    {test:/nachtlicht|led.*licht|pilz/i, hooks:['Der Weg durchs Zimmer ist nachts dunkel?','Ein sanftes Licht fürs Schlafzimmer gesucht?','Möchtest du nachts schnell Licht im Raum?'], benefits:['LED-Nachtlicht mit Lichtsensor','Mehrfarbig laut Produkttitel']},
+    {test:/zahn.?bürste|zahnpflege.*hund|fingerzahnbürste/i, hooks:['Die Zahnpflege beim Haustier ist schwierig?','Möchtest du die Zahnpflege vereinfachen?','Sanfte Zahnpflege für Hund und Katze?'], benefits:['Sanfte Zahnpflege für Hund & Katze','Flexible Silikon-Fingerzahnbürste']},
+  ];
+  const match=cases.find(row=>row.test.test(evidence));
+  if(!match)fail('VIDEO_HOOK_UNGROUNDED');
+  const benefits=(c.benefits||[]).map(x=>plain(x?.text||x,160)).filter(Boolean);
+  const selectedBenefits=benefits.length>=2?benefits.slice(0,2):match.benefits;
+  const hook=match.hooks[seed%match.hooks.length];
+  const bounded=selectedBenefits.map(x=>x.length<=84?x:x.slice(0,81).replace(/\s+\S*$/,'')+'…');
+  return {hook,benefits:bounded,script:safeScript([hook,...bounded].join(' '))};
+}
+function fallbackScript(product) { return productStory(product).script; }
+function excludedProduct(product) {
+  const id=String(product?.id||'').split('/').pop();
+  const tags=new Set((product?.tags||[]).map(x=>String(x).trim().toLowerCase()));
+  return id==='16104461336958'||String(product?.status||'ACTIVE').toUpperCase()==='DRAFT'||
+    ['no-ads','banned','skip-marketing','homestro-ai-rejected'].some(tag=>tags.has(tag))||
+    /badebürste|hundebürste|katzenbürste|fellbürste|grooming\s+brush/i.test(String(product?.title||''));
 }
 async function responseOrFail(response,cfg,operation) {
   if(response.ok)return response;
@@ -179,97 +202,57 @@ async function assertMetaReelSpec(file) {
   const audio=(result.streams||[]).find(stream=>stream.codec_type==='audio');
   const size=(await stat(file)).size;
   if(!video||video.codec_name!=='h264'||video.width!==1080||video.height!==1920||
-     video.pix_fmt!=='yuv420p'||video.avg_frame_rate!=='30/1'||
+     video.pix_fmt!=='yuv420p'||video.r_frame_rate!=='30/1'||
      !audio||audio.codec_name!=='aac'||Number(audio.sample_rate)!==44100||audio.channels!==2||size<=10000)
     fail('META_REEL_SPEC_INVALID');
-  return {width:video.width,height:video.height,fps:video.avg_frame_rate,pixelFormat:video.pix_fmt,
+  return {width:video.width,height:video.height,fps:video.r_frame_rate,pixelFormat:video.pix_fmt,
     audioCodec:audio.codec_name,audioSampleRate:Number(audio.sample_rate),audioChannels:audio.channels,size};
 }
 export class MediaRenderer {
   constructor(cfg) {this.cfg=cfg;}
   async render(product) {
+    if(excludedProduct(product))fail('PRODUCT_EXCLUDED_FROM_SOCIAL');
     const selected=extractMedia(product.media);
     if(!selected.videoURL && !selected.images.length) fail('NO_MARKETING_MEDIA');
-    if(this.cfg.aiVideoEnabled && !selected.videoURL) {
-      try{return await this.aiReel(product,selected);}
-      catch(e){
-        // Optional narration must not stop the entire organic photo pipeline.
-        // Keep cached/provider backoff and voice quotas intact; use existing
-        // product media without claiming an AI voice was generated.
-        if(!['AI_VIDEO_DAILY_LIMIT','OPENAI_RATE_LIMIT','OPENAI_QUOTA_EXCEEDED','OPENAI_QUOTA_EXHAUSTED',
-          'OPENAI_INSUFFICIENT_QUOTA','insufficient_quota','OPENAI_AUTH_FAILED','OPENAI_DIAGNOSTIC_STATE_UNREADABLE','OPENAI_API_KEY_REQUIRED'].includes(e?.code))throw e;
-        if(/QUOTA|insufficient_quota/i.test(String(e?.code||'')))
-          log('OPENAI_QUOTA_EXHAUSTED',{productId:product.id,fallback:'verified_shopify_jpeg'});
-        else log('AI_VIDEO_DEFERRED',{productId:product.id,reason:e.code,fallback:'verified_shopify_jpeg'});
-        return this.renderImageReel(product,selected);
-      }
-    }
-    if(selected.images.length>=3) return this.renderImageReel(product,selected);
-    if(!selected.videoURL) return this.renderImageReel(product,selected);
-    const key=hash({media:selected,hook:product.localized.hook,renderVersion:4});
-    const dir=join(this.cfg.dataDir,'assets');await mkdir(dir,{recursive:true});
-    const output=join(dir,key+'.mp4');
-    try {await stat(output);await assertMetaReelSpec(output);return {format:'reels',videoURL:this.url(key),imageURLs:[]};} catch{}
-    const tmp=await mkdtemp(join(dir,'render-'));
-    try {
-      const wrapped=product.localized.hook.match(/.{1,32}(?:\s|$)|.{1,32}/g)?.map(x=>x.trim()).join('\n')||'';
-      await writeFile(join(tmp,'hook.txt'),wrapped,'utf8');
-      const hook=`drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf:textfile=hook.txt:expansion=none:fontsize=32:fontcolor=white:box=1:boxcolor=black@0.7:boxborderw=12:x=(w-tw)/2:y=70:enable='lt(t,3)'`;
-      const vf=`scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:color=0x151515,setsar=1,fps=30,format=yuv420p,${hook}`;
-      const args=['-hide_banner','-loglevel','error','-y'];
-      await downloadMedia(selected.videoURL,join(tmp,'source.mp4'),this.cfg.mediaHosts,this.cfg.fetchImpl||fetch);
-      const probe=JSON.parse(await run('/usr/bin/ffprobe',['-v','error','-show_streams','-show_format','-of','json',join(tmp,'source.mp4')]));
-      const hasAudio=(probe.streams||[]).some(stream=>stream.codec_type==='audio');
-      if(Number(probe.format?.duration)<4 || !Number.isFinite(Number(probe.format?.duration))) fail('VIDEO_TOO_SHORT');
-      args.push('-i',join(tmp,'source.mp4'));
-      if(!hasAudio)args.push('-f','lavfi','-t','30','-i','anullsrc=channel_layout=stereo:sample_rate=44100');
-      args.push('-t','30','-vf',vf,'-map','0:v:0','-map',hasAudio?'0:a:0':'1:a:0',
-        '-threads','1','-filter_threads','1','-filter_complex_threads','1',
-        '-c:v','libx264','-preset','fast','-crf','24','-pix_fmt','yuv420p',
-        '-c:a','aac','-ar','44100','-ac','2','-b:a','128k','-shortest','-movflags','+faststart',join(tmp,'out.mp4'));
-      await encode(args,tmp);
-      await assertMetaReelSpec(join(tmp,'out.mp4'));
-      await rename(join(tmp,'out.mp4'),output);
-      return {format:'reels',videoURL:this.url(key),imageURLs:[]};
-    } finally {await rm(tmp,{recursive:true,force:true});}
+    if(selected.images.length>=2) return this.renderImageReel(product,selected);
+    return {format:'skipped',videoURL:null,imageURLs:[],reason:'FEWER_THAN_TWO_VERIFIED_HTTP_200_PRODUCT_IMAGES'};
   }
   async renderImageReel(product,selected) {
-    const gallery=await this.carousel(selected.images,6);
+    const gallery=await this.carousel(selected.images,8);
     const photos=gallery.imageURLs.slice(0,4);
-    if(photos.length<3) {
-      log('REEL_SKIPPED',{productId:product.id,reason:'INSUFFICIENT_CLEAN_PRODUCT_ANGLES',cleanAngles:photos.length});
-      return gallery;
+    if(photos.length<2) {
+      log('REEL_SKIPPED',{productId:product.id,reason:'FEWER_THAN_TWO_VERIFIED_HTTP_200_PRODUCT_IMAGES',verifiedAngles:photos.length});
+      return {format:'skipped',videoURL:null,imageURLs:[],reason:'FEWER_THAN_TWO_VERIFIED_HTTP_200_PRODUCT_IMAGES'};
     }
-    const c=product.localized||{},script=fallbackScript(product);
-    const key=hash({videoEngine:8,id:product.id,revision:product.revision||null,script,shots:photos,cutSeconds:1.8});
+    const story=productStory(product),c={...(product.localized||{}),hook:story.hook,benefits:story.benefits.map(text=>({text}))},script=story.script;
+    const key=hash({videoEngine:9,id:product.id,revision:product.revision||null,script,shots:photos,cutSeconds:1.8,frame:'blur-bg-full-uncropped-product-v1'});
     const dir=join(this.cfg.dataDir,'assets');await mkdir(dir,{recursive:true});
     const output=join(dir,key+'.mp4');
     try {await stat(output);await assertMetaReelSpec(output);return {format:'reels',videoURL:this.url(key),imageURLs:[]};} catch {}
     const files=photos.map(url=>join(dir,new URL(url).pathname.split('/').pop()));
     const uniqueFiles=[...new Set(files)].slice(0,4);
     const shots=uniqueFiles.slice(0,4);
-    const duration=shots.length*1.8,fade=0.12,segment=(duration+fade*(shots.length-1))/shots.length,filters=[];
+    const segment=1.8,duration=shots.length*segment,filters=[];
     const tmp=await mkdtemp(join(dir,'reel-'));
     try {
       await writeFile(join(tmp,'story.ass'),storyAss(c,script,duration),'utf8');
       const args=['-hide_banner','-loglevel','error','-y'];
       for(const file of shots)args.push('-loop','1','-t',segment.toFixed(3),'-i',file);
       const panX=[20,-24,28,-18],panY=[25,-20,-16,22];
-      shots.forEach((_,i)=>filters.push('['+i+':v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,'+
-        "zoompan=z='min(zoom+0.0012,1.08)':x='(iw-iw/zoom)/2+"+panX[i%4]+"*sin(on/48)':y='(ih-ih/zoom)/2+"+panY[i%4]+"*cos(on/52)':d=1:s=1080x1920:fps=30,trim=duration="+segment.toFixed(3)+",setpts=PTS-STARTPTS,setsar=1,format=yuv420p[v"+i+']'));
-      let current='v0';
-      for(let i=1;i<shots.length;i++){
-        const next='x'+i,offset=(i*(segment-fade)).toFixed(3);
-        filters.push('['+current+'][v'+i+']xfade=transition=fade:duration='+fade+':offset='+offset+'['+next+']');
-        current=next;
-      }
-      args.push('-f','lavfi','-t',String(duration),'-i',`anoisesrc=color=pink:amplitude=0.006:sample_rate=44100:d=${duration},lowpass=f=1800,afade=t=in:st=0:d=0.35,afade=t=out:st=${Math.max(0,duration-0.5)}:d=0.5`);
-      filters.push('['+current+']ass=story.ass[v]');
-      args.push('-filter_complex',filters.join(';'),'-map','[v]','-map',String(shots.length)+':a:0','-t',String(duration),
+      shots.forEach((_,i)=>filters.push('['+i+':v]fps=30,split=2[bgsrc'+i+'][fgsrc'+i+'];'+
+        '[bgsrc'+i+']scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=20:5,'+
+        "zoompan=z='min(zoom+0.00035,1.025)':x='(iw-iw/zoom)/2+"+panX[i%4]+"*sin(on/60)':y='(ih-ih/zoom)/2+"+panY[i%4]+"*cos(on/64)':d=1:s=1080x1920:fps=30,trim=duration="+segment.toFixed(3)+",setpts=PTS-STARTPTS,setsar=1[bg"+i+'];'+
+        '[fgsrc'+i+']scale=960:1440:force_original_aspect_ratio=decrease,format=rgba,pad=960:1440:(ow-iw)/2:(oh-ih)/2:color=black@0,setsar=1[fg'+i+'];'+
+        '[bg'+i+'][fg'+i+']overlay=(W-w)/2:(H-h)/2:shortest=1,format=yuv420p,fps=30,settb=AVTB,setpts=N/(30*TB),trim=duration='+segment.toFixed(3)+'[v'+i+']'));
+      filters.push(shots.map((_,i)=>'[v'+i+']').join('')+'concat=n='+shots.length+':v=1:a=0[v]');
+      let current='v';
+      args.push('-f','lavfi','-t',String(duration),'-i',`aevalsrc=0.035*sin(2*PI*220*t)+0.024*sin(2*PI*277.18*t)+0.018*sin(2*PI*329.63*t):s=44100:d=${duration},lowpass=f=1600,afade=t=in:st=0:d=0.35,afade=t=out:st=${Math.max(0,duration-0.5)}:d=0.5`);
+      filters.push('['+current+']ass=story.ass,format=yuv420p,fps=30,settb=AVTB,setpts=N/(30*TB)[vout]');
+      args.push('-filter_complex',filters.join(';'),'-map','[vout]','-map',String(shots.length)+':a:0','-t',String(duration),
         '-threads','1','-filter_threads','1','-filter_complex_threads','1',
-        '-c:v','libx264','-preset','fast','-crf','24','-pix_fmt','yuv420p',
+        '-c:v','libx264','-preset','fast','-crf','24','-pix_fmt','yuv420p','-color_range','tv',
         '-c:a','aac','-ar','44100','-ac','2','-b:a','128k','-shortest','-movflags','+faststart',join(tmp,'out.mp4'));
-      await encode(args,tmp,240000);
+      await encode(args,tmp,180000);
       await assertMetaReelSpec(join(tmp,'out.mp4'));
       await rename(join(tmp,'out.mp4'),output);
       log('ORGANIC_REEL_READY',{productId:product.id,angles:shots.length,cutSeconds:1.8,render:'ffmpeg_zoompan_story_overlay',paidGeneration:false});
@@ -330,13 +313,13 @@ export class MediaRenderer {
           filters.push('['+current+'][v'+i+']xfade=transition=fade:duration='+fade+':offset='+offset+'['+next+']');
           current=next;
         }
-        filters.push('['+current+']ass=story.ass[v]');
-        args.push('-filter_complex',filters.join(';'),'-map','[v]','-map',shots.length+':a:0','-t',String(duration));
+        filters.push('['+current+']ass=story.ass,format=yuv420p,fps=30,settb=AVTB,setpts=N/(30*TB)[vout]');
+        args.push('-filter_complex',filters.join(';'),'-map','[vout]','-map',shots.length+':a:0','-t',String(duration));
       }
       args.push('-threads','1','-filter_threads','1','-filter_complex_threads','1',
-        '-c:v','libx264','-preset','fast','-crf','24','-pix_fmt','yuv420p',
+        '-c:v','libx264','-preset','fast','-crf','24','-pix_fmt','yuv420p','-color_range','tv',
         '-af','loudnorm=I=-16:TP=-1.5:LRA=11','-c:a','aac','-ar','44100','-ac','2','-b:a','128k','-movflags','+faststart',join(tmp,'out.mp4'));
-      await encode(args,tmp,240000);
+      await encode(args,tmp,180000);
       await assertMetaReelSpec(join(tmp,'out.mp4'));
       await rename(join(tmp,'out.mp4'),output);
       log('AI_VIDEO_READY',{productId:product.id,videoURL:this.url(key),voiceover:true,cached:false,duration});
@@ -385,6 +368,3 @@ export class MediaRenderer {
   }
   url(key){return `${this.cfg.publicOrigin}/marketing-assets/${key}.mp4`;}
 }
-
-
-

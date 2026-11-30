@@ -105,19 +105,19 @@ export async function attachMarketing(app,{pool,graphql,localizer,prepareInputs,
         const raw=await fetchProduct(graphql,id),inputs=await extras(id,raw);
         if(freeOnly){
           const previous=await store.product(id),source=snapshot(raw,inputs,cfg.feeRate);
-          if(previous?.status==='ready'&&previous.document.revision===source.revision&&previous.document.localized&&previous.document.localizationPrepared===true&&previous.document.asset&&!previous.document.asset.previewOnly){
+          if(previous?.status==='ready'&&previous.document.revision===source.revision&&previous.document.localized&&previous.document.localizationPrepared===true&&previous.document.asset?.format==='reels'&&previous.document.asset.videoURL&&!previous.document.asset.previewOnly){
             await ensureApprovedAssets({job:{id:'catalog-brain',payload:{...previous.document.asset,productRevision:source.revision}},source,cfg,renderer:freeRenderer});
-            let queued=0;
+            let queued=0;const queuedPostIds=[];
             const optimizedPrevious=await enrichStoredWithTrends(previous);
             const prepared={...source,localized:optimizedPrevious.document.localized,asset:previous.document.asset};
             for(const channel of ['facebook','instagram']){
               if(prepared.previouslyPublished?.[channel])continue;
               const payload=compilePost(prepared,channel,prepared.asset,cfg);
               payload.adSpendEUR=0;payload.requiresReview=false;
-              if(await store.queue(id,channel,hash(payload),payload))queued++;
+              const postId=await store.queue(id,channel,hash(payload),payload);if(postId){queued++;queuedPostIds.push(postId);}
             }
             try{await publishProductSeo(graphql,raw,prepared.localized);}catch(e){log('PRODUCT_SEO_SYNC_FAILED',{productId:id,reason:codeOf(e)});}
-            return {processed:1,status:'draft_queued',queued,assetFormat:prepared.asset.format,existingAssetReused:true};
+            return {processed:1,status:'draft_queued',queued,queuedPostIds:queuedPostIds,assetFormat:prepared.asset.format,videoURL:prepared.asset.videoURL,existingAssetReused:true};
           }
         }
         const result=await (freeOnly?freeIngestion:ingestion).process(raw,inputs);
@@ -125,14 +125,15 @@ export async function attachMarketing(app,{pool,graphql,localizer,prepareInputs,
           const prepared=await enrichStoredWithTrends(await store.product(id));
           const doc=prepared?.document;
           if(prepared?.status==='ready'&&doc?.status==='ACTIVE'&&doc.contentReviewed===true&&
-              doc.asset&&!doc.asset.previewOnly&&doc.localized) {
-            let queued=0;
+              doc.asset?.format==='reels'&&doc.asset.videoURL&&!doc.asset.previewOnly&&doc.localized) {
+            let queued=Number(result.queued||0);
+            const queuedPostIds=Array.isArray(result.queuedPostIds)?[...result.queuedPostIds]:[];
             for(const channel of ['facebook','instagram']) {
               if(doc.previouslyPublished?.[channel])continue;
               try {
                 const payload=compilePost(doc,channel,doc.asset,cfg);
                 payload.adSpendEUR=0;payload.requiresReview=false;
-                if(await store.queue(id,channel,hash(payload),payload))queued++;
+                const postId=await store.queue(id,channel,hash(payload),payload);if(postId){queued++;queuedPostIds.push(postId);}
               } catch(e) { log('META_ORGANIC_QUEUE_PENDING',{productId:id,channel,reason:codeOf(e)}); }
             }
             if(queued)log('META_ORGANIC_DRAFT_QUEUED',{productId:id,count:queued,format:doc.asset.format,adSpendEUR:0});
@@ -511,6 +512,3 @@ export async function attachMarketing(app,{pool,graphql,localizer,prepareInputs,
       stop(){operations?.stop();worker.stop();social?.stop();generated.stopPolling();clearInterval(syncTimer);clearInterval(brainTimer);}};
   }catch(e){log('DISABLED',{reason:codeOf(e)});return {enabled:false,processProduct:async()=>({processed:0,status:'marketing_disabled'}),stop(){}};}
 }
-
-
-

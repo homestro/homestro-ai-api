@@ -62,7 +62,7 @@ export class Ingestion {
       // NO_PUBLIC_PRODUCT_URL turns a known product-data issue into INTERNAL_ERROR.
       const canPublishProduct=!p.rejected && p.status==='ACTIVE' &&
         p.variants.some(v=>v.available && v.price>0) && !reasons.includes('NO_PUBLIC_PRODUCT_URL');
-      let asset=null,queued=0;
+      let asset=null,queued=0;const queuedPostIds=[];
       if(p.localized && canPublishProduct){
         try {
           if(prepareOnly){
@@ -72,21 +72,23 @@ export class Ingestion {
               videoURL:m.videoURL,imageURLs:m.videoURL?[]:m.images.slice(0,10)};
             reasons.push('MEDIA_PREPARATION_PENDING');
           }else asset=await this.renderer.render(p);
+          if(asset?.format!=='reels'||!asset.videoURL){reasons.push(asset?.reason||'VERIFIED_REEL_ASSET_REQUIRED');asset=null;}
           p.asset=asset;
-          for(const channel of ['facebook','instagram']){
+          if(asset)for(const channel of ['facebook','instagram']){
             if(p.previouslyPublished[channel])continue;
             const payload=compilePost(p,channel,asset,this.cfg);
-            if(await this.store.queue(p.id,channel,hash(payload),payload))queued++;
+            const postId=await this.store.queue(p.id,channel,hash(payload),payload);
+            if(postId){queued++;queuedPostIds.push(postId);}
           }
         } catch(e) { const reason=codeOf(e); reasons.push(reason); if(reason==='INTERNAL_ERROR') log('RENDER_INTERNAL_ERROR',{name:String(e?.name||'Error').slice(0,60),message:String(e?.message||'').slice(0,120)}); }
       }
       if(reasons.length){
         await this.store.saveProduct(p,'pending_marketing',reasons);
         log('CONTENT_PREPARED',{productId:p.id,prepared:p.localizationPrepared===true,queued,publishable:false,reasons:[...new Set(reasons)]});
-        return {processed:1,status:'pending_marketing',reasons,queued,assetFormat:asset?.format||null};
+        return {processed:1,status:'pending_marketing',reasons,queued,queuedPostIds,assetFormat:asset?.format||null,videoURL:asset?.videoURL||null};
       }
       await this.store.saveProduct(p,'ready',[]);
-      return {processed:1,status:'draft_queued',queued,assetFormat:asset?.format||null};
+      return {processed:1,status:'draft_queued',queued,queuedPostIds,assetFormat:asset?.format||null,videoURL:asset?.videoURL||null};
     } catch(e){
       const reason=codeOf(e);log(reason,{productId:raw.id});
       // A failure remains isolated. Caller must NOT use this result to undo product ingestion.
