@@ -99,6 +99,22 @@ def shopify_graphql(query, variables, token, domain):
         raise ValueError("ADMIN_GRAPHQL_QUERY_FAILED")
     return envelope.get("data") or {}
 
+def shopify_rest_update_product(product_id, patch, token, domain):
+    numeric_id = product_id_number({"id":product_id})
+    if not numeric_id or not numeric_id.isdigit():
+        raise ValueError("SHOPIFY_PRODUCT_ID_INVALID")
+    payload = dict(patch)
+    if isinstance(payload.get("variants"), list):
+        payload["variants"] = [{key:value for key,value in row.items() if key != "_gid"} for row in payload["variants"]]
+    body = json.dumps({"product":{"id":int(numeric_id),**payload}}, ensure_ascii=False).encode("utf-8")
+    envelope = request_json(f"https://{domain}/admin/api/2026-07/products/{numeric_id}.json", method="PUT",
+        headers={"Accept":"application/json","Content-Type":"application/json",
+                 "X-Shopify-Access-Token":token}, body=body)
+    product = envelope.get("product") if isinstance(envelope, dict) else None
+    if not isinstance(product, dict):
+        raise ValueError("SHOPIFY_PRODUCT_WRITE_RESPONSE_INVALID")
+    return product
+
 def admin_token(domain):
     direct = (os.getenv("SHOPIFY_ACCESS_TOKEN") or
               os.getenv("SHOPIFY_ADMIN_API_ACCESS_TOKEN") or "").strip()
@@ -338,11 +354,14 @@ def fix_product(product, token, domain, new_handle=None, pricing_config=None):
     price_targets = {}
     pricing_config = pricing_config or enterprise_pricing_config()
     for variant in variants:
-        patch = {"id":variant["id"]}
+        variant_number = str(variant.get("id") or "").rsplit("/", 1)[-1]
+        if not variant_number.isdigit():
+            continue
+        patch = {"id":int(variant_number),"_gid":str(variant.get("id") or "")}
         changed = False
         # No verified reference-price history exists; remove every compare-at anchor.
         if variant.get("compareAtPrice") is not None:
-            patch["compareAtPrice"] = None
+            patch["compare_at_price"] = None
             compare_at_ids.add(str(variant["id"]))
             changed = True
         cost = (variant.get("inventoryItem") or {}).get("unitCost") or {}
@@ -362,12 +381,12 @@ def fix_product(product, token, domain, new_handle=None, pricing_config=None):
     errors = []
     fixed_count = 0
     current_by_id = {}
-    remaining_ids = {str(row["id"]) for row in variant_updates}
+    remaining_ids = {str(row["_gid"]) for row in variant_updates}
     requested = set(remaining_ids)
     def incomplete(row, live_row):
         if not live_row:
             return True
-        variant_id = str(row["id"])
+        variant_id = str(row["_gid"])
         target = price_targets.get(variant_id)
         if target is not None:
             try:
@@ -376,31 +395,21 @@ def fix_product(product, token, domain, new_handle=None, pricing_config=None):
         if variant_id in compare_at_ids and live_row.get("compareAtPrice") is not None: return True
         return False
     if variant_updates:
-        mutation = """mutation FixAnchors($productId:ID!,$variants:[ProductVariantsBulkInput!]!) {
-          productVariantsBulkUpdate(productId:$productId,variants:$variants) {
-            productVariants { id price compareAtPrice } userErrors { field message }
-          }
-        }"""
         verify_query = """query VerifyProductAnchors($id:ID!) {
           product(id:$id) { variants(first:250) { nodes { id price compareAtPrice } } }
         }"""
         try:
-            result = shopify_graphql(mutation, {"productId":pid,"variants":variant_updates}, token, domain)
-            payload = result.get("productVariantsBulkUpdate") or {}
-            if payload.get("userErrors"):
-                errors.append("PRICE_FIX_REJECTED")
+            shopify_rest_update_product(pid, {"variants":variant_updates}, token, domain)
             verified = shopify_graphql(verify_query, {"id":pid}, token, domain)
             current = (((verified.get("product") or {}).get("variants") or {}).get("nodes") or [])
             current_by_id = {str(row.get("id")):row for row in current}
-            remaining = [row for row in variant_updates if incomplete(row, current_by_id.get(str(row["id"])))]
+            remaining = [row for row in variant_updates if incomplete(row, current_by_id.get(str(row["_gid"])))]
             if remaining:
-                retry = shopify_graphql(mutation, {"productId":pid,"variants":remaining}, token, domain)
-                if (retry.get("productVariantsBulkUpdate") or {}).get("userErrors"):
-                    errors.append("PRICE_FIX_RETRY_REJECTED")
+                shopify_rest_update_product(pid, {"variants":remaining}, token, domain)
                 verified = shopify_graphql(verify_query, {"id":pid}, token, domain)
                 current = (((verified.get("product") or {}).get("variants") or {}).get("nodes") or [])
                 current_by_id = {str(row.get("id")):row for row in current}
-            remaining_ids = {str(row["id"]) for row in variant_updates if incomplete(row, current_by_id.get(str(row["id"])))}
+            remaining_ids = {str(row["_gid"]) for row in variant_updates if incomplete(row, current_by_id.get(str(row["_gid"])))}
             fixed_count = len(requested - remaining_ids)
             for variant in variants:
                 live = current_by_id.get(str(variant.get("id")))
@@ -420,36 +429,28 @@ def fix_product(product, token, domain, new_handle=None, pricing_config=None):
     product_type = str(product.get("productType") or "").strip()
     new_type = infer_product_type(product) if not product_type or re.search(r"[>/|]", product_type) else product_type
     description_html = structured_german_description(product, new_title)
-    metadata = {"id":pid}
+    metadata = {}
     if new_title and new_title != title: metadata["title"] = new_title
     if description_html and description_html != str(product.get("descriptionHtml") or ""):
-        metadata["descriptionHtml"] = description_html
+        metadata["body_html"] = description_html
     changed_type = new_type != product_type
     if changed_type:
-        metadata["productType"] = new_type
+        metadata["product_type"] = new_type
     changed_handle = bool(new_handle and new_handle != product.get("handle"))
     if changed_handle:
         metadata["handle"] = new_handle
-        metadata["redirectNewHandle"] = True
+        metadata["redirect_new_handle"] = True
     if clean != tags:
-        metadata["tags"] = clean
+        metadata["tags"] = ", ".join(clean)
     saved_metadata = False
-    if len(metadata) > 1:
-        mutation = """mutation StoreDoctorUpdate($product:ProductInput!) {
-          productUpdate(input:$product) { product { id handle productType tags } userErrors { field message } }
-        }"""
+    if metadata:
         try:
-            result = shopify_graphql(mutation, {"product":metadata}, token, domain)
-            errs = (result.get("productUpdate") or {}).get("userErrors") or []
-            if errs:
-                errors.append("PRODUCT_METADATA_FIX_REJECTED")
-            else:
-                saved_metadata = True
-                if changed_handle:
-                    product["handle"] = new_handle
-                if changed_type:
-                    product["productType"] = new_type
-                product["tags"] = clean
+            shopify_rest_update_product(pid, metadata, token, domain)
+            saved_metadata = True
+            if new_title and new_title != title: product["title"] = new_title
+            if changed_handle: product["handle"] = new_handle
+            if changed_type: product["productType"] = new_type
+            product["tags"] = clean
         except Exception as exc:
             errors.append(str(exc)[:100] or "PRODUCT_METADATA_FIX_FAILED")
 
@@ -586,13 +587,7 @@ def run():
                 if not isinstance(manifest, dict): manifest = {"schema_version":1,"products":{}}
                 manifest_rows = manifest.get("products")
                 if not isinstance(manifest_rows, dict): manifest_rows = {}
-                for product in safe_products:
-                    pid = str(product.get("id") or "")
-                    tags = {str(tag).strip().casefold() for tag in product.get("tags") or []}
-                    if "homestro-ai-processed" in tags and pid not in manifest_rows:
-                        manifest_rows[pid] = {"status":"previously_processed_tag","updated_at":product.get("updatedAt")}
-                eligible_batch = [p for p in safe_products if str(p.get("id") or "") not in manifest_rows and
-                    "homestro-ai-processed" not in {str(tag).strip().casefold() for tag in p.get("tags") or []}][:15]
+                eligible_batch = [p for p in safe_products if str(p.get("id") or "") not in manifest_rows][:15]
                 batch_ids = {str(p.get("id") or "") for p in eligible_batch}
                 manifest["products"] = manifest_rows
                 manifest["updated_at"] = now_iso()

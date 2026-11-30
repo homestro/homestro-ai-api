@@ -59,7 +59,7 @@ function createEnterpriseOrchestrator({dataDir='/data',env=process.env}={}){
    });
    await runAgent('AGENT_03','Dynamic_Pricing_And_Margin_Agent',async()=>{
     const audit=brain.pricing_audit||{};const costs=Number(audit.cost_verified||0),variants=Number(audit.variants_checked||0);
-    const profitInputs=costs>0&&Number(audit.net_profit_verified||0)===costs;
+    const profitInputs=costs>0&&Number(audit.net_profit_verified||0)===costs&&Number(audit.below_min_margin_count||0)===0;
     return {status:profitInputs?'completed':'blocked',variants_audited:variants,verified_unit_costs:costs,
       unverified_compare_at_removed:Number(brain.compare_at_prices_removed||0),price_changes:Number(audit.price_changes||0),
       net_profit_verified:Number(audit.net_profit_verified||0),net_profit_total_eur:Number(audit.net_profit_total_eur||0),
@@ -72,7 +72,7 @@ function createEnterpriseOrchestrator({dataDir='/data',env=process.env}={}){
    await runAgent('AGENT_05','Feed_And_Marketplace_Distributor',async()=>{
     const gmc=context.gmc||{},meta=context.meta||{},feed=context.feed||{};
     const feedOk=Number(feed.http_status)===200&&Number(feed.item_count)>0;
-    const xmlPrimary=feedOk&&['GMC_CREDENTIALS_NOT_CONFIGURED','MISSING_CREDENTIALS','MISSING_GMC_CREDENTIALS'].includes(String(gmc.lastError||gmc.status||'').toUpperCase());
+    const xmlPrimary=feedOk&&!String(env.GMC_SERVICE_ACCOUNT_JSON||'').trim();
     const s=!feedOk?'blocked':xmlPrimary?'completed':meta.status==='syncing'?'running':meta.status==='synced'?(gmc.status==='synced'?'completed':'degraded'):'degraded';
     return {status:s,feed_http_status:feed.http_status??null,feed_item_count:feed.item_count??null,
       feed_mode:xmlPrimary?'GMC_XML_FEED_ACTIVE':'direct_sync',feed_url:feed.url||null,
