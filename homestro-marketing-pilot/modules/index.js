@@ -469,7 +469,8 @@ export async function attachMarketing(app,{pool,graphql,localizer,prepareInputs,
     const mediaDirectories=[...new Set([join(cfg.dataDir,'assets'),join(process.env.PILOT_DATA_DIR||'/data/marketing','assets'),'/data/assets','/data/marketing/assets'])];
     app.use('/marketing-assets',async(req,res,next)=>{
       if(!['GET','HEAD'].includes(req.method))return next();
-      const match=String(req.path||'').match(/^\/([a-f0-9]{64}\.(?:mp4|jpg))$/);
+      const paths=[req.path,req.url,req.originalUrl].map(value=>String(value||'').split('?')[0]);
+      const match=paths.map(value=>value.match(/^\/(?:marketing-assets\/)?([a-f0-9]{64}\.(?:mp4|jpg))$/)).find(Boolean);
       if(!match)return res.status(404).end();
       const name=match[1];
       let file=null;
