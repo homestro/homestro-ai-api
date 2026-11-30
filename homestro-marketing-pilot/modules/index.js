@@ -488,11 +488,13 @@ export async function attachMarketing(app,{pool,graphql,localizer,prepareInputs,
     }));
     if(cfg.autonomyEnabled){
       await verifyHistory(store,meta,cfg);
-      await sync(); // Rebuild any missing assets before enabling the publication timer.
-      const posts=(await pool.query('SELECT status,count(*)::int AS count FROM marketing_posts GROUP BY status')).rows;
-      const products=(await pool.query('SELECT status,count(*)::int AS count FROM marketing_products GROUP BY status')).rows;
-      log('AUTONOMY_READY',{policy:'homestro-reviewed-organic-v1',posts,products,maxDailyPosts:cfg.maxDailyPosts,
-        maxDailyPerChannel:cfg.maxDailyPerChannel,timezone:'Europe/Berlin',hours:'09:00-22:00',adSpendEUR:0});
+      void sync().then(async result=>{
+        const posts=(await pool.query('SELECT status,count(*)::int AS count FROM marketing_posts GROUP BY status')).rows;
+        const products=(await pool.query('SELECT status,count(*)::int AS count FROM marketing_products GROUP BY status')).rows;
+        log('AUTONOMY_READY',{policy:'homestro-reviewed-organic-v1',initialCatalogSync:result?.error?'failed':'completed',posts,products,maxDailyPosts:cfg.maxDailyPosts,
+          maxDailyPerChannel:cfg.maxDailyPerChannel,timezone:'Europe/Berlin',hours:'09:00-22:00',adSpendEUR:0});
+      }).catch(error=>log('AUTONOMY_INITIAL_SYNC_FAILED',{reason:codeOf(error)}));
+      log('AUTONOMY_INITIAL_SYNC_SCHEDULED',{policy:'homestro-reviewed-organic-v1',adSpendEUR:0});
     }
     if(social&&(process.env.PILOT_TIKTOK_RECOVERY_PROBE==='true'||process.env.PILOT_TIKTOK_ASSET_REPAIR_POST_ID)&&process.env.PILOT_TIKTOK_RECOVERY_CUTOFF&&process.env.PILOT_TIKTOK_RECOVERY_ACCOUNT_ID)
       await runTikTokRecoveryProbe(social,new Date(),new Date(process.env.PILOT_TIKTOK_RECOVERY_CUTOFF),process.env.PILOT_TIKTOK_RECOVERY_ACCOUNT_ID,process.env.PILOT_TIKTOK_ASSET_REPAIR_POST_ID||null);
