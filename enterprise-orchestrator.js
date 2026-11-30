@@ -83,10 +83,15 @@ function createEnterpriseOrchestrator({dataDir='/data',env=process.env}={}){
    await runAgent('AGENT_06','Creative_Studio_Agent',async()=>{
     const prep=marketing.preparation||{};
     const ready=Boolean(brain.hook&&brain.caption);
-    const videoReady=prep.assetFormat==='reels'&&prep.status==='draft_queued'&&typeof prep.videoURL==='string'&&/^https:\/\//i.test(prep.videoURL);
+    let publicVideoReady=false;
+    if(prep.assetFormat==='reels'&&prep.status==='draft_queued'&&typeof prep.videoURL==='string'&&/^https:\/\//i.test(prep.videoURL)){
+     try{const response=await fetch(prep.videoURL,{method:'HEAD',signal:AbortSignal.timeout(8000)});publicVideoReady=response.status===200;}
+     catch{}
+    }
+    const videoReady=publicVideoReady&&typeof prep.scriptHook==='string'&&prep.scriptHook.trim().length>0;
     return {status:videoReady?'completed':ready?'degraded':'blocked',script_status:ready?'deterministic_script_ready':'no_eligible_active_product',
-      script_hook:prep.scriptHook||brain.hook||null,video_status:videoReady?'rendered_and_adopted_by_publisher':prep.assetFormat||'not_generated',
-      video_url:prep.videoURL||null,reason:prep.reason||(!videoReady?'VIDEO_NOT_RENDERED_AND_QUEUED':null),renderer:'local_ffmpeg_only',paid_ai_calls:0,paid_ai_spend_eur:0};
+      script_hook:prep.scriptHook||null,video_status:videoReady?'rendered_and_adopted_by_publisher':prep.assetFormat||'not_generated',
+      video_url:prep.videoURL||null,public_asset_http_status:publicVideoReady?200:null,reason:prep.reason||(!publicVideoReady?'PUBLIC_VIDEO_ASSET_NOT_HTTP_200':!videoReady?'VIDEO_SCRIPT_HOOK_MISSING':null),renderer:'local_ffmpeg_only',paid_ai_calls:0,paid_ai_spend_eur:0};
    });
    await runAgent('AGENT_07','Social_Distribution_Agent',async()=>{
     const posts=Array.isArray(publisher.posts)?publisher.posts:[];

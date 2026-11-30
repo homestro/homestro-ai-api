@@ -220,14 +220,14 @@ export class MediaRenderer {
     return {format:'skipped',videoURL:null,imageURLs:[],reason:'FEWER_THAN_TWO_VERIFIED_HTTP_200_PRODUCT_IMAGES'};
   }
   async renderImageReel(product,selected) {
-    const gallery=await this.carousel(selected.images,8);
+    const gallery=await this.carousel(selected.images,12);
     const photos=gallery.imageURLs.slice(0,4);
     if(photos.length<2) {
       log('REEL_SKIPPED',{productId:product.id,reason:'FEWER_THAN_TWO_VERIFIED_HTTP_200_PRODUCT_IMAGES',verifiedAngles:photos.length});
       return {format:'skipped',videoURL:null,imageURLs:[],reason:'FEWER_THAN_TWO_VERIFIED_HTTP_200_PRODUCT_IMAGES'};
     }
     const story=productStory(product),c={...(product.localized||{}),hook:story.hook,benefits:story.benefits.map(text=>({text}))},script=story.script;
-    const key=hash({videoEngine:9,id:product.id,revision:product.revision||null,script,shots:photos,cutSeconds:1.8,frame:'blur-bg-full-uncropped-product-v1'});
+    const key=hash({videoEngine:10,id:product.id,revision:product.revision||null,script,shots:photos,cutSeconds:1.8,frame:'blur-bg-full-uncropped-product-gentle-zoom-v2'});
     const dir=join(this.cfg.dataDir,'assets');await mkdir(dir,{recursive:true});
     const output=join(dir,key+'.mp4');
     try {await stat(output);await assertMetaReelSpec(output);return {format:'reels',videoURL:this.url(key),imageURLs:[],hook:story.hook};} catch {}
@@ -244,7 +244,8 @@ export class MediaRenderer {
       shots.forEach((_,i)=>filters.push('['+i+':v]fps=30,split=2[bgsrc'+i+'][fgsrc'+i+'];'+
         '[bgsrc'+i+']scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=20:5,'+
         "zoompan=z='min(zoom+0.00035,1.025)':x='(iw-iw/zoom)/2+"+panX[i%4]+"*sin(on/60)':y='(ih-ih/zoom)/2+"+panY[i%4]+"*cos(on/64)':d=1:s=1080x1920:fps=30,trim=duration="+segment.toFixed(3)+",setpts=PTS-STARTPTS,setsar=1[bg"+i+'];'+
-        '[fgsrc'+i+']scale=960:1440:force_original_aspect_ratio=decrease,format=rgba,pad=960:1440:(ow-iw)/2:(oh-ih)/2:color=black@0,setsar=1[fg'+i+'];'+
+        '[fgsrc'+i+']scale=880:1320:force_original_aspect_ratio=decrease,format=rgba,pad=960:1440:(ow-iw)/2:(oh-ih)/2:color=black@0,'+
+        "zoompan=z='min(zoom+0.00035,1.025)':x='(iw-iw/zoom)/2':y='(ih-ih/zoom)/2':d=1:s=960x1440:fps=30,setsar=1[fg"+i+"];"+
         '[bg'+i+'][fg'+i+']overlay=(W-w)/2:(H-h)/2:shortest=1,format=yuv420p,fps=30,settb=AVTB,setpts=N/(30*TB),trim=duration='+segment.toFixed(3)+'[v'+i+']'));
       filters.push(shots.map((_,i)=>'[v'+i+']').join('')+'concat=n='+shots.length+':v=1:a=0[v]');
       let current='v';
@@ -332,7 +333,7 @@ export class MediaRenderer {
     const dir=join(this.cfg.dataDir,'assets');await mkdir(dir,{recursive:true});
     const balanced=this.cfg.organicPolicy==='balanced-v1',photos=[];
     const unique=[...new Map([...new Set(images)].map(image=>{try{return [new URL(image).pathname,image];}catch{return [image,image];}})).values()];
-    const imageLimit=Math.max(3,Math.min(Number(maxImages)||12,balanced?8:12));
+    const imageLimit=Math.max(3,Math.min(Number(maxImages)||12,balanced?12:16));
     for(const image of unique.slice(0,imageLimit)) {
       const key=carouselAssetKey(image);const dest=join(dir,key+'.jpg');
       try {await stat(dest);} catch {

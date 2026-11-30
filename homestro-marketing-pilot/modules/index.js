@@ -8,6 +8,7 @@ import {GeneratedVideoDrafts} from './generative-video.js';
 import {checkMetaOrganicAudience} from './meta-audience-check.js';
 import express from 'express';
 import {join} from 'node:path';
+import {stat} from 'node:fs/promises';
 import {randomBytes} from 'node:crypto';
 import {secureEqual,codeOf,log,fail,config,hash} from './core.js';
 import {compilePost} from './localization.js';
@@ -105,7 +106,7 @@ export async function attachMarketing(app,{pool,graphql,localizer,prepareInputs,
         const raw=await fetchProduct(graphql,id),inputs=await extras(id,raw);
         if(freeOnly){
           const previous=await store.product(id),source=snapshot(raw,inputs,cfg.feeRate);
-          if(previous?.status==='ready'&&previous.document.revision===source.revision&&previous.document.localized&&previous.document.localizationPrepared===true&&previous.document.asset?.format==='reels'&&previous.document.asset.videoURL&&!previous.document.asset.previewOnly){
+          if(previous?.status==='ready'&&previous.document.revision===source.revision&&previous.document.localized&&previous.document.localizationPrepared===true&&previous.document.asset?.format==='reels'&&previous.document.asset.videoURL&&typeof previous.document.asset.hook==='string'&&previous.document.asset.hook.trim()&&!previous.document.asset.previewOnly){
             await ensureApprovedAssets({job:{id:'catalog-brain',payload:{...previous.document.asset,productRevision:source.revision}},source,cfg,renderer:freeRenderer});
             let queued=0;const queuedPostIds=[];
             const optimizedPrevious=await enrichStoredWithTrends(previous);
@@ -117,7 +118,7 @@ export async function attachMarketing(app,{pool,graphql,localizer,prepareInputs,
               const postId=await store.queue(id,channel,hash(payload),payload);if(postId){queued++;queuedPostIds.push(postId);}
             }
             try{await publishProductSeo(graphql,raw,prepared.localized);}catch(e){log('PRODUCT_SEO_SYNC_FAILED',{productId:id,reason:codeOf(e)});}
-            return {processed:1,status:'draft_queued',queued,queuedPostIds:queuedPostIds,assetFormat:prepared.asset.format,videoURL:prepared.asset.videoURL,scriptHook:optimizedPrevious.document.localized.hook||null,existingAssetReused:true};
+            return {processed:1,status:'draft_queued',queued,queuedPostIds:queuedPostIds,assetFormat:prepared.asset.format,videoURL:prepared.asset.videoURL,scriptHook:previous.document.asset.hook,existingAssetReused:true};
           }
         }
         const result=await (freeOnly?freeIngestion:ingestion).process(raw,inputs);
@@ -465,10 +466,18 @@ export async function attachMarketing(app,{pool,graphql,localizer,prepareInputs,
         `default-src 'self'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; img-src 'self'; media-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'`)
         .type('html').send(socialReviewPage(nonce));
     });
-    app.use('/marketing-assets',express.static(join(cfg.dataDir,'assets'),{
-      dotfiles:'deny',index:false,fallthrough:false,maxAge:'7d',immutable:true,
-      setHeaders:res=>{res.set('X-Content-Type-Options','nosniff');}
-    }));
+    const mediaDirectories=[...new Set([join(cfg.dataDir,'assets'),join(process.env.PILOT_DATA_DIR||'/data/marketing','assets'),'/data/assets','/data/marketing/assets'])];
+    app.use('/marketing-assets',async(req,res,next)=>{
+      if(!['GET','HEAD'].includes(req.method))return next();
+      const match=String(req.path||'').match(/^\/([a-f0-9]{64}\.(?:mp4|jpg))$/);
+      if(!match)return res.status(404).end();
+      const name=match[1];
+      let file=null;
+      for(const directory of mediaDirectories){const candidate=join(directory,name);try{const info=await stat(candidate);if(info.isFile()&&info.size>0){file=candidate;break;}}catch{}}
+      if(!file)return res.status(404).end();
+      res.set('Cache-Control','public, max-age=604800, immutable').set('X-Content-Type-Options','nosniff');
+      return res.sendFile(file,error=>{if(error&&!res.headersSent)next(error);});
+    });
     if(social&&process.env.PILOT_TIKTOK_VALIDATE_POST_ID&&process.env.PILOT_TIKTOK_RECOVERY_ACCOUNT_ID)
       await validateTikTokFailure(social,process.env.PILOT_TIKTOK_VALIDATE_POST_ID,process.env.PILOT_TIKTOK_RECOVERY_ACCOUNT_ID);
     if(process.env.PILOT_META_AUDIENCE_CHECK==='true')await checkMetaOrganicAudience(meta,pool,cfg);
