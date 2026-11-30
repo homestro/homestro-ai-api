@@ -588,6 +588,10 @@ def run():
                 if not isinstance(manifest, dict): manifest = {"schema_version":1,"products":{}}
                 manifest_rows = manifest.get("products")
                 if not isinstance(manifest_rows, dict): manifest_rows = {}
+                # Discard legacy entries inferred only from the old Shopify tag;
+                # they did not confirm that this new write-back completed.
+                manifest_rows = {pid:row for pid,row in manifest_rows.items()
+                    if not isinstance(row, dict) or row.get("status") != "previously_processed_tag"}
                 eligible_batch = [p for p in safe_products if str(p.get("id") or "") not in manifest_rows][:15]
                 batch_ids = {str(p.get("id") or "") for p in eligible_batch}
                 manifest["products"] = manifest_rows

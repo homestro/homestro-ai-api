@@ -95,6 +95,7 @@ function productStory(product) {
     {test:/katzen.*spielzeug|katzenspiel|cat toy/i, hooks:['Deine Katze braucht Abwechslung?','Suchst du Beschäftigung für deine Katze?','Wenn die Katze spielen möchte – was dann?'], benefits:['Interaktives Spielzeug in Fischform','Mit Futterspender laut Produkttitel']},
     {test:/reisetasche|duffel|reise.*tasche/i, hooks:['Zu wenig Platz für den nächsten Ausflug?','Brauchst du eine Tasche für unterwegs?','Reisegepäck soll sich einfach verstauen lassen?'], benefits:['Faltbares Design laut Produkttitel','Für Reisen und Tagesausflüge']},
     {test:/nachtlicht|led.*licht|pilz/i, hooks:['Der Weg durchs Zimmer ist nachts dunkel?','Ein sanftes Licht fürs Schlafzimmer gesucht?','Möchtest du nachts schnell Licht im Raum?'], benefits:['LED-Nachtlicht mit Lichtsensor','Mehrfarbig laut Produkttitel']},
+    {test:/seifenblasen.?pistole|bubble.?gun/i, hooks:['Kleine Gäste suchen noch eine Spielidee?','Wenig Bewegung beim Kinderfest?','Du suchst draußen nach buntem Spielspaß?'], benefits:['40 Düsen laut Produkttitel','Dinosaurier-Design laut Produkttitel']},
     {test:/zahn.?bürste|zahnpflege.*hund|fingerzahnbürste/i, hooks:['Die Zahnpflege beim Haustier ist schwierig?','Möchtest du die Zahnpflege vereinfachen?','Sanfte Zahnpflege für Hund und Katze?'], benefits:['Sanfte Zahnpflege für Hund & Katze','Flexible Silikon-Fingerzahnbürste']},
   ];
   const match=cases.find(row=>row.test.test(evidence));
