@@ -4,6 +4,9 @@ import {publicationWindow} from './autonomy.js';
 import {repeatedMedia} from './publishing-policy.js';
 import {carouselAssetKey,extractMedia} from './media.js';
 import {sourceLooksGerman} from './source-localizer.js';
+import {productImageFallback} from './social.js';
+import {compilePost} from './localization.js';
+import {germanHook} from './video-story.js';
 
 function sameProductPage(a,b) {
   try {
@@ -14,7 +17,7 @@ function sameProductPage(a,b) {
 }
 
 async function autoApproveVerifiedDrafts({client,store,freshSnapshot,cfg}) {
-  if(!cfg.autonomyEnabled)return 0;
+  if(!cfg.autonomyEnabled&&!cfg.publishingEnabled)return 0;
   const candidates=(await client.query("SELECT * FROM marketing_posts WHERE status='draft_queued' AND channel IN ('facebook','instagram') AND product_id LIKE 'gid://shopify/Product/%' ORDER BY created_at DESC LIMIT 20")).rows;
   let approved=0;
   for(const job of candidates) {
@@ -75,7 +78,7 @@ async function autoApproveVerifiedDrafts({client,store,freshSnapshot,cfg}) {
   return approved;
 }
 export class Worker {
-  constructor({store,meta,cfg,freshSnapshot,isPublishingWindow=publicationWindow,ensureImportedAssets,prepareStartup}) {Object.assign(this,{store,meta,cfg,freshSnapshot,isPublishingWindow,ensureImportedAssets,prepareStartup});this.busy=false;this.lastPublished=null;this.startupTimer=null;}
+  constructor({store,meta,cfg,freshSnapshot,isPublishingWindow=publicationWindow,ensureImportedAssets,ensureProductAssets,prepareStartup}) {Object.assign(this,{store,meta,cfg,freshSnapshot,isPublishingWindow,ensureImportedAssets,ensureProductAssets,prepareStartup});this.busy=false;this.lastPublished=null;this.startupTimer=null;}
   async tick(postId=null,options={}) {
     if(this.busy){log('PUBLISH_BLOCKED',{reason:'WORKER_ALREADY_BUSY'});return {status:'busy',posts:[]};}
     if(!this.cfg.workerEnabled || !this.cfg.publishingEnabled){log('PUBLISH_BLOCKED',{reason:'PUBLISHING_DISABLED',workerEnabled:this.cfg.workerEnabled,publishingEnabled:this.cfg.publishingEnabled});return {status:'disabled',posts:[]};}
@@ -228,6 +231,42 @@ export class Worker {
             log('PUBLISH_SKIPPED',{postId:job.id,productId:job.product_id,reason:'PRODUCT_CHANGED',storedReady:stored?.status==='ready',currentActive:current?.status==='ACTIVE',revisionMatches:current?.revision===job.payload.productRevision});return;
           }
           if(job.payload.importedMedia){if(!this.ensureImportedAssets)throw new Error('IMPORTED_ASSET_VERIFIER_UNAVAILABLE');await this.ensureImportedAssets(job,current);}
+        }
+        if(['facebook','instagram'].includes(job.channel)&&job.payload.format==='reels'&&!job.payload.importedMedia){
+          let publicVideoReady=false,safeVideoURL=false;
+          try{
+            const video=new URL(job.payload.videoURL);
+            safeVideoURL=video.origin===this.cfg.publicOrigin&&!video.search&&!video.hash&&
+              /^\/marketing-assets\/[a-f0-9]{64}\.mp4$/.test(video.pathname);
+            if(safeVideoURL){
+              const response=await this.meta.fetch(video.href,{method:'HEAD',redirect:'error',signal:AbortSignal.timeout(10000)});
+              publicVideoReady=response.status===200&&String(response.headers.get('content-type')||'').toLowerCase().startsWith('video/mp4');
+            }
+          }catch{}
+          if(!publicVideoReady){
+            let repaired=false,lastError='PUBLIC_VIDEO_ASSET_NOT_HTTP_200';
+            for(let imageIndex=0;imageIndex<extractMedia(current.media||[]).images.length&&!repaired;imageIndex++){
+              const asset=productImageFallback(current,this.cfg,imageIndex);if(!asset)continue;
+              try{
+                const localized={...(current.localized||current.germanCopy||{}),
+                  hook:germanHook(current.localized||current.germanCopy||{},'')};
+                const payload=compilePost({...current,localized},job.channel,asset,this.cfg);
+                payload.productRevision=current.revision;payload.adSpendEUR=0;payload.requiresReview=false;
+                const candidate={...job,payload};
+                if(!this.ensureProductAssets)throw new Error('PRODUCT_IMAGE_ASSET_VERIFIER_UNAVAILABLE');
+                await this.ensureProductAssets(candidate,current);
+                const updated=await client.query("UPDATE marketing_posts SET payload=$2::jsonb,error_code=NULL,updated_at=now() WHERE id=$1 AND status='approved' RETURNING id",
+                  [job.id,JSON.stringify(payload)]);
+                if(!updated.rowCount)throw new Error('SOCIAL_DRAFT_STATE_CHANGED');
+                job.payload=payload;repaired=true;
+                log('SOCIAL_VIDEO_IMAGE_FALLBACK_READY',{postId:job.id,productId:job.product_id,channel:job.channel});
+              }catch(error){lastError=codeOf(error);}
+            }
+            if(!repaired){
+              log('SOCIAL_IMAGE_FALLBACK_PENDING',{postId:job.id,productId:job.product_id,channel:job.channel,reason:lastError});
+              return;
+            }
+          }
         }
         log('PUBLISH_SELECTED',{postId:job.id,productId:job.product_id,channel:job.channel,title:job.payload.title||null});
         // Persist all prerequisites before Meta mutations.

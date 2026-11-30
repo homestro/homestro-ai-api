@@ -158,7 +158,7 @@ export async function attachMarketing(app,{pool,graphql,localizer,prepareInputs,
         log(codeOf(e),{productId:id});return {processed:0,status:'pending_marketing',reason:codeOf(e),assetFormat:null,videoURL:null,queuedPostIds:[]};
       }
     };
-    const worker=new Worker({store,meta,cfg,freshSnapshot:fresh,prepareStartup:async channel=>{
+    const worker=new Worker({store,meta,cfg,freshSnapshot:fresh,ensureProductAssets:(job,source)=>ensureApprovedAssets({job,source,cfg,renderer}),prepareStartup:async channel=>{
       const productId='gid://shopify/Product/16104466776446';
       const reset=await pool.query(`UPDATE marketing_posts SET status='superseded',error_code='SAFE_RETRY_REENCODED_ASSET',updated_at=now()
         WHERE product_id=$1 AND channel=$2 AND status='recovery_required' AND remote->>'postId' IS NULL

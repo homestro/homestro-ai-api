@@ -112,27 +112,6 @@ class PaymentWebhookStore:
                               blocked=blocked, env=env or {}, now=now)
             if blocked:
                 db.execute("UPDATE pilot_attributed_order_products SET blocked=1 WHERE order_hash=?", (order_hash,))
-            elif topic == "orders/paid" and paid_at:
-                # Product IDs are trusted for campaign attribution only when the
-                # signed pilot_ref + matching UTM campaign/ad produced an economics row.
-                attribution = db.execute(
-                    "SELECT campaign,ad,blocked FROM pilot_order_economics WHERE order_hash=?",
-                    (order_hash,),
-                ).fetchone()
-                if attribution and not attribution[2]:
-                    lines = payload.get("line_items") or []
-                    if isinstance(lines, list):
-                        for line in lines[:200]:
-                            if not isinstance(line, dict):
-                                continue
-                            product_id, variant_id = str(line.get("product_id") or ""), str(line.get("variant_id") or "")
-                            if (re.fullmatch(r"[1-9]\d{0,29}", product_id)
-                                    and re.fullmatch(r"[1-9]\d{0,29}", variant_id)):
-                                db.execute(
-                                    "INSERT OR IGNORE INTO pilot_attributed_order_products "
-                                    "(order_hash,product_id,variant_id,campaign,ad,attributed_at) VALUES (?,?,?,?,?,?)",
-                                    (order_hash, product_id, variant_id, attribution[0], attribution[1], paid_at),
-                                )
             db.execute("INSERT INTO payment_state VALUES ('last_authenticated_delivery',?) "
                        "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (now.isoformat(),))
         return {"accepted": True, "duplicate": False, "purchase_evidence_added": added}

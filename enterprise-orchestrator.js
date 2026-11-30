@@ -58,7 +58,7 @@ state.latest=report;state.updated_at=new Date().toISOString();
     const spend=Number(item.test_spend_eur??item.spend_eur??0),orders=Number(item.attributed_orders??item.orders??0);
     const margin=Number(item.net_margin_percent),marginVerified=item.net_margin_verified===true;
     const reason=marginVerified&&Number.isFinite(margin)&&margin<minNetMargin?'NET_MARGIN_BELOW_20_PERCENT':
-      testBudget>0&&Number.isFinite(spend)&&spend>=testBudget&&orders===0?'TEST_BUDGET_EXHAUSTED_NO_ORDER':null;
+      item.spend_verified===true&&item.attributed_orders_verified===true&&testBudget>0&&Number.isFinite(spend)&&spend>=testBudget&&orders===0?'TEST_BUDGET_EXHAUSTED_NO_ORDER':null;
     if(reason&&!stopLossMap.has(productId)){
      const latch={product_id:productId,latched:true,reason,test_spend_eur:spend,attributed_orders:orders,
       net_margin_percent:marginVerified&&Number.isFinite(margin)?margin:null,latched_at:new Date().toISOString(),promotion_disabled:false};
@@ -81,8 +81,10 @@ state.latest=report;state.updated_at=new Date().toISOString();
    const paymentEvidence=context.paymentEvidence||{};
    const paidEnabled=String(env.PAID_ADS_ENABLED||'').toLowerCase()==='true';
    const dryRun=String(env.DRY_RUN||'').toLowerCase()==='true',dailyCap=Number(env.MAX_DAILY_AD_SPEND_EUR||0);
+   const performanceVerified=performance.length>0&&performance.every(item=>item.spend_verified===true&&
+     item.attributed_orders_verified===true&&item.net_margin_verified===true&&/^\d{1,30}$/.test(String(item.product_id||item.productId||'')));
    const paidGuardReady=paidEnabled&&!dryRun&&dailyCap>0&&dailyCap<=15&&testBudget>0&&
-     paymentEvidence.attribution_verified===true&&performance.length>0&&
+     performanceVerified&&paymentEvidence.attribution_verified===true&&
      typeof context.disableProductPromotion==='function'&&allStopLossDisabled;
    const agents={};
    const runAgent=async(key,name,work)=>{
@@ -160,7 +162,7 @@ state.latest=report;state.updated_at=new Date().toISOString();
       promotion_disable_confirmed:allStopLossDisabled,attribution_verified:paymentEvidence.attribution_verified===true,
       winner_products:[],demotions:allStopLossProducts.length,
       reason:locked?'PAID_ADS_LOCKED_ZERO_SPEND':paidGuardReady?'VERIFIED_ATTRIBUTION_AND_STOP_LOSS_READY':
-        'Require signed product attribution, per-product test budget, verified margin data, and promotion-disable callback'}));
+        'Require product-level spend/order/margin evidence, signed order attribution, per-product test budget, and a working promotion-disable callback'}));
    await runAgent('AGENT_10','MS_Handwerkservice_Local_Division',async()=>({status:brain.ms_handwerk_ready?'ready':'degraded',
       data_path:'/data/ms-handwerk-campaigns.json',location:'Kempten PLZ 87xxx',paid_spend_eur:0,
       compliant_claims_only:true,claims:['Saubere und zuverlässige Arbeit','Faire Preise','Kurzfristige Termine möglich','Kostenlose Besichtigung']}));

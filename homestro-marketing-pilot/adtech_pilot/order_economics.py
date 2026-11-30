@@ -30,18 +30,23 @@ def instant(value):
 CHANNELS = {'meta', 'google', 'microsoft', 'facebook', 'instagram', 'tiktok', 'pinterest'}
 
 
-def tracking_ref(campaign, ad, experiment, *, secret, expires_at, issued_at=None, channel='meta'):
+def tracking_ref(campaign, ad, experiment, *, secret, expires_at, issued_at=None, channel='meta', product_id=None):
     if not secret or not all(re.fullmatch(r'\d{4,30}', str(x)) for x in (campaign, ad)):
         raise ValueError('tracking configuration invalid')
     if not re.fullmatch(r'[a-f0-9]{16,64}', experiment):
         raise ValueError('invalid experiment')
     if channel not in CHANNELS:
         raise ValueError('unsupported attribution channel')
+    product_id = str(product_id) if product_id is not None else None
+    if product_id is not None and not re.fullmatch(r'[1-9]\d{0,29}', product_id):
+        raise ValueError('invalid product id')
     issued_at = issued_at or datetime.now(UTC)
     if not timedelta(0) < instant(expires_at) - instant(issued_at) <= timedelta(days=7):
         raise ValueError('invalid attribution lifetime')
     payload = {'channel': channel, 'campaign': campaign, 'ad': ad, 'experiment': experiment,
                'issued': (issued_at or datetime.now(UTC)).isoformat(), 'expires': expires_at.isoformat()}
+    if product_id is not None:
+        payload['product_id'] = product_id
     body = base64.urlsafe_b64encode(json.dumps(payload, sort_keys=True, separators=(',', ':')).encode()).decode().rstrip('=')
     signature = hmac.new(secret.encode(), ('pilot-attribution-v1:' + body).encode(), hashlib.sha256).hexdigest()
     return body + '.' + signature
@@ -64,6 +69,8 @@ def decode_ref(token, *, secret, at):
                 or instant(data['expires']) - instant(data['issued']) > timedelta(days=7)):
             return None
         if data.get('channel', 'meta') not in CHANNELS:
+            return None
+        if 'product_id' in data and not re.fullmatch(r'[1-9]\d{0,29}', str(data['product_id'])):
             return None
         data.setdefault('channel', 'meta')
         return data
@@ -99,6 +106,8 @@ def tracked_url(value, ref, *, secret, at):
     medium = 'cpc' if data['channel'] in {'google', 'microsoft'} else ('paid_social' if data['channel'] == 'meta' else 'organic_social')
     query.update({'utm_source': [data['channel']], 'utm_medium': [medium],
                   'utm_campaign': [str(data['campaign'])], 'utm_content': [str(data['ad'])], 'pilot_ref': [ref]})
+    if data.get('product_id'):
+        query['utm_term'] = [str(data['product_id'])]
     return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, urlencode(query, doseq=True), parsed.fragment))
 
 
@@ -114,8 +123,14 @@ def initialize(db):
           order_hash TEXT PRIMARY KEY, fulfillment TEXT NOT NULL, fees TEXT NOT NULL,
           returns_cost TEXT NOT NULL, other_cost TEXT NOT NULL, recorded_at TEXT NOT NULL);
     ''')
-    if 'channel' not in {row[1] for row in db.execute('PRAGMA table_info(pilot_order_economics)')}:
+    columns = {row[1] for row in db.execute('PRAGMA table_info(pilot_order_economics)')}
+    if 'channel' not in columns:
         db.execute("ALTER TABLE pilot_order_economics ADD COLUMN channel TEXT NOT NULL DEFAULT 'meta'")
+    db.execute('''CREATE TABLE IF NOT EXISTS pilot_attributed_order_products (
+        order_hash TEXT NOT NULL, product_id TEXT NOT NULL, variant_id TEXT NOT NULL,
+        campaign TEXT NOT NULL, ad TEXT NOT NULL, attributed_at TEXT NOT NULL,
+        blocked INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY(order_hash, product_id, variant_id))''')
 
 
 def financial_fingerprint(payload):
@@ -165,6 +180,14 @@ def record_paid_order(db, *, topic, payload, order_hash, blocked, env, now):
             return
         if ref['channel'] != 'meta' and params.get('utm_source') != [ref['channel']]:
             return
+        expected_product_id = ref.get('product_id')
+        if expected_product_id and params.get('utm_term') != [expected_product_id]:
+            return
+        lines = payload.get('line_items') or []
+        if not isinstance(lines, list) or not all(isinstance(line, dict) for line in lines):
+            lines = []
+        if expected_product_id and not any(str(line.get('product_id') or '') == expected_product_id for line in lines):
+            return
         invalid = db.execute('SELECT blocked FROM payment_evidence WHERE order_hash=?', (order_hash,)).fetchone()
         if invalid and invalid[0]:
             return
@@ -176,9 +199,6 @@ def record_paid_order(db, *, topic, payload, order_hash, blocked, env, now):
                 revenue = str(total - tax)
         except (ValueError, TypeError, ArithmeticError):
             pass
-        lines = payload.get('line_items') or []
-        if not isinstance(lines, list) or not all(isinstance(line, dict) for line in lines):
-            lines = []
         cogs = Decimal('0') if 0 < len(lines) <= 200 else None
         for line in lines:
             variant, quantity = str(line.get('variant_id', '')), line.get('quantity')
@@ -191,9 +211,23 @@ def record_paid_order(db, *, topic, payload, order_hash, blocked, env, now):
                 break
             if cogs is not None:
                 cogs += money(cost[0]) * quantity
-        inserted = db.execute('INSERT OR IGNORE INTO pilot_order_economics (order_hash,campaign,ad,experiment,paid_at,net_revenue,cogs,blocked,channel) VALUES (?,?,?,?,?,?,?,0,?)',
-                   (order_hash, ref['campaign'], ref['ad'], ref['experiment'], at.isoformat(), revenue,
-                    str(cogs) if cogs is not None else None, ref['channel'])).rowcount
+        inserted = db.execute(
+            'INSERT OR IGNORE INTO pilot_order_economics '
+            '(order_hash,campaign,ad,experiment,paid_at,net_revenue,cogs,blocked,channel) '
+            'VALUES (?,?,?,?,?,?,?,0,?)',
+            (order_hash, ref['campaign'], ref['ad'], ref['experiment'], at.isoformat(), revenue,
+             str(cogs) if cogs is not None else None, ref['channel']),
+        ).rowcount
+        if inserted and expected_product_id:
+            for line in lines:
+                if str(line.get('product_id') or '') == expected_product_id:
+                    variant_id = str(line.get('variant_id') or '')
+                    if re.fullmatch(r'[1-9]\d{0,29}', variant_id):
+                        db.execute(
+                            'INSERT OR IGNORE INTO pilot_attributed_order_products '
+                            '(order_hash,product_id,variant_id,campaign,ad,attributed_at) VALUES (?,?,?,?,?,?)',
+                            (order_hash, expected_product_id, variant_id, ref['campaign'], ref['ad'], at.isoformat()),
+                        )
         fingerprint = financial_fingerprint(payload)
         if inserted and fingerprint:
             db.execute('INSERT OR IGNORE INTO pilot_order_fingerprints VALUES (?,?)', (order_hash, fingerprint))

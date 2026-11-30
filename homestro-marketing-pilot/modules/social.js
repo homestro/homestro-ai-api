@@ -29,7 +29,7 @@ export function eligible(p,cfg) {
     !cfg.excludedProductIds?.includes(p.id) && p.variants?.some(v=>v.available && Number(v.price)>0);
 }
 
-function productImageFallback(p,cfg,index=0) {
+export function productImageFallback(p,cfg,index=0) {
   const images=extractMedia(p.media).images.filter(raw=>{
     try{const u=new URL(raw);return u.protocol==='https:'&&(u.hostname==='cdn.shopify.com'||(u.hostname==='homestro.de'&&u.pathname.startsWith('/cdn/shop/')))&&!u.username&&!u.password&&!u.port;}catch{return false;}
   });
