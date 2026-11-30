@@ -95,7 +95,7 @@ function productStory(product) {
     {test:/katzen.*spielzeug|katzenspiel|cat toy/i, hooks:['Deine Katze braucht Abwechslung?','Suchst du Beschäftigung für deine Katze?','Wenn die Katze spielen möchte – was dann?'], benefits:['Interaktives Spielzeug in Fischform','Mit Futterspender laut Produkttitel']},
     {test:/reisetasche|duffel|reise.*tasche/i, hooks:['Zu wenig Platz für den nächsten Ausflug?','Brauchst du eine Tasche für unterwegs?','Reisegepäck soll sich einfach verstauen lassen?'], benefits:['Faltbares Design laut Produkttitel','Für Reisen und Tagesausflüge']},
     {test:/nachtlicht|led.*licht|pilz/i, hooks:['Der Weg durchs Zimmer ist nachts dunkel?','Ein sanftes Licht fürs Schlafzimmer gesucht?','Möchtest du nachts schnell Licht im Raum?'], benefits:['LED-Nachtlicht mit Lichtsensor','Mehrfarbig laut Produkttitel']},
-    {test:/seifenblasen.?pistole|bubble.?gun/i, hooks:['Kleine Gäste suchen noch eine Spielidee?','Wenig Bewegung beim Kinderfest?','Du suchst draußen nach buntem Spielspaß?'], benefits:['40 Düsen laut Produkttitel','Dinosaurier-Design laut Produkttitel']},
+    {test:/seifenblasen.*(?:pistole|handgerät|gerät|maschine)|bubble.?gun/i, hooks:['Kleine Gäste suchen noch eine Spielidee?','Wenig Bewegung beim Kinderfest?','Du suchst draußen nach buntem Spielspaß?'], benefits:['10-Loch-Handgerät laut Produkttitel','Für Seifenblasenspaß beim Spielen']},
     {test:/zahn.?bürste|zahnpflege.*hund|fingerzahnbürste/i, hooks:['Die Zahnpflege beim Haustier ist schwierig?','Möchtest du die Zahnpflege vereinfachen?','Sanfte Zahnpflege für Hund und Katze?'], benefits:['Sanfte Zahnpflege für Hund & Katze','Flexible Silikon-Fingerzahnbürste']},
   ];
   const match=cases.find(row=>row.test.test(evidence));
@@ -229,7 +229,7 @@ export class MediaRenderer {
     const key=hash({videoEngine:9,id:product.id,revision:product.revision||null,script,shots:photos,cutSeconds:1.8,frame:'blur-bg-full-uncropped-product-v1'});
     const dir=join(this.cfg.dataDir,'assets');await mkdir(dir,{recursive:true});
     const output=join(dir,key+'.mp4');
-    try {await stat(output);await assertMetaReelSpec(output);return {format:'reels',videoURL:this.url(key),imageURLs:[]};} catch {}
+    try {await stat(output);await assertMetaReelSpec(output);return {format:'reels',videoURL:this.url(key),imageURLs:[],hook:story.hook};} catch {}
     const files=photos.map(url=>join(dir,new URL(url).pathname.split('/').pop()));
     const uniqueFiles=[...new Set(files)].slice(0,4);
     const shots=uniqueFiles.slice(0,4);
@@ -257,7 +257,7 @@ export class MediaRenderer {
       await assertMetaReelSpec(join(tmp,'out.mp4'));
       await rename(join(tmp,'out.mp4'),output);
       log('ORGANIC_REEL_READY',{productId:product.id,angles:shots.length,cutSeconds:1.8,render:'ffmpeg_zoompan_story_overlay',paidGeneration:false});
-      return {format:'reels',videoURL:this.url(key),imageURLs:[],angles:shots.length,cutSeconds:1.8};
+      return {format:'reels',videoURL:this.url(key),imageURLs:[],angles:shots.length,cutSeconds:1.8,hook:story.hook};
     } finally {await rm(tmp,{recursive:true,force:true});}
   }
   async aiReel(product,selected) {

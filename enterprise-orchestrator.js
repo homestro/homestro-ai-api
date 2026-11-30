@@ -85,7 +85,7 @@ function createEnterpriseOrchestrator({dataDir='/data',env=process.env}={}){
     const ready=Boolean(brain.hook&&brain.caption);
     const videoReady=prep.assetFormat==='reels'&&prep.status==='draft_queued'&&typeof prep.videoURL==='string'&&/^https:\/\//i.test(prep.videoURL);
     return {status:videoReady?'completed':ready?'degraded':'blocked',script_status:ready?'deterministic_script_ready':'no_eligible_active_product',
-      script_hook:brain.hook||null,video_status:videoReady?'rendered_and_adopted_by_publisher':prep.assetFormat||'not_generated',
+      script_hook:prep.scriptHook||brain.hook||null,video_status:videoReady?'rendered_and_adopted_by_publisher':prep.assetFormat||'not_generated',
       video_url:prep.videoURL||null,reason:prep.reason||(!videoReady?'VIDEO_NOT_RENDERED_AND_QUEUED':null),renderer:'local_ffmpeg_only',paid_ai_calls:0,paid_ai_spend_eur:0};
    });
    await runAgent('AGENT_07','Social_Distribution_Agent',async()=>{

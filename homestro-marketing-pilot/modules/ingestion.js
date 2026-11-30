@@ -85,10 +85,10 @@ export class Ingestion {
       if(reasons.length){
         await this.store.saveProduct(p,'pending_marketing',reasons);
         log('CONTENT_PREPARED',{productId:p.id,prepared:p.localizationPrepared===true,queued,publishable:false,reasons:[...new Set(reasons)]});
-        return {processed:1,status:'pending_marketing',reasons,queued,queuedPostIds,assetFormat:asset?.format||null,videoURL:asset?.videoURL||null};
+        return {processed:1,status:'pending_marketing',reasons,queued,queuedPostIds,assetFormat:asset?.format||null,videoURL:asset?.videoURL||null,scriptHook:asset?.hook||null};
       }
       await this.store.saveProduct(p,'ready',[]);
-      return {processed:1,status:'draft_queued',queued,queuedPostIds,assetFormat:asset?.format||null,videoURL:asset?.videoURL||null};
+      return {processed:1,status:'draft_queued',queued,queuedPostIds,assetFormat:asset?.format||null,videoURL:asset?.videoURL||null,scriptHook:asset?.hook||null};
     } catch(e){
       const reason=codeOf(e);log(reason,{productId:raw.id});
       // A failure remains isolated. Caller must NOT use this result to undo product ingestion.

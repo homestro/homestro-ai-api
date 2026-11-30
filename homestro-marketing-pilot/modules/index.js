@@ -117,7 +117,7 @@ export async function attachMarketing(app,{pool,graphql,localizer,prepareInputs,
               const postId=await store.queue(id,channel,hash(payload),payload);if(postId){queued++;queuedPostIds.push(postId);}
             }
             try{await publishProductSeo(graphql,raw,prepared.localized);}catch(e){log('PRODUCT_SEO_SYNC_FAILED',{productId:id,reason:codeOf(e)});}
-            return {processed:1,status:'draft_queued',queued,queuedPostIds:queuedPostIds,assetFormat:prepared.asset.format,videoURL:prepared.asset.videoURL,existingAssetReused:true};
+            return {processed:1,status:'draft_queued',queued,queuedPostIds:queuedPostIds,assetFormat:prepared.asset.format,videoURL:prepared.asset.videoURL,scriptHook:optimizedPrevious.document.localized.hook||null,existingAssetReused:true};
           }
         }
         const result=await (freeOnly?freeIngestion:ingestion).process(raw,inputs);
@@ -154,7 +154,7 @@ export async function attachMarketing(app,{pool,graphql,localizer,prepareInputs,
           const old=await store.product(id);
           if(old)await store.saveProduct({...old.document,status:'ARCHIVED'},'pending_marketing',['PRODUCT_NOT_FOUND']);
         }
-        log(codeOf(e),{productId:id});return {processed:0,status:'pending_marketing'};
+        log(codeOf(e),{productId:id});return {processed:0,status:'pending_marketing',reason:codeOf(e),assetFormat:null,videoURL:null,queuedPostIds:[]};
       }
     };
     const worker=new Worker({store,meta,cfg,freshSnapshot:fresh,prepareStartup:async channel=>{
