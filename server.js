@@ -1720,7 +1720,8 @@ app.get('/api/brain/status',async(_req,res)=>{
    fb_post_id:enterpriseStatus?.agents?.AGENT_07?.fb_post_id||null,
    ig_media_id:enterpriseStatus?.agents?.AGENT_07?.ig_media_id||null,
    ms_handwerk_ready:true,ad_spend_eur:0.00,
-   catalog_source:state.catalog_source||null,admin_auth:state.admin_auth||'unknown'
+   catalog_source:state.catalog_source||null,admin_auth:state.admin_auth||'unknown',
+   shopify_batch_writeback:brainLastCycle?.shopify_batch_writeback||diagnostics.shopify_batch_writeback||null
   });
  }catch(error){
   res.status(503).json({status:'INITIALIZING',error:String(error?.message||'BRAIN_STATE_UNAVAILABLE').slice(0,100),ad_spend_eur:0.00});

@@ -544,6 +544,7 @@ def run():
     domain = (os.getenv("SHOPIFY_STORE_DOMAIN") or "").strip().removeprefix("https://").removeprefix("http://").strip("/")
     admin_status, admin_source = "unavailable", "none"
     fixed = cleaned = types_filled = handles_cleaned = products_cleaned = 0
+    processed_batch = []
     compare_at_removed = drafted_count = 0
     fix_errors = []
     sourcing_audit = {"image_checked":0,"missing_or_broken_images":0,"verified_out_of_stock":0,"drafted":[],"draft_failures":[]}
@@ -620,9 +621,10 @@ def run():
                     if str(p.get("id") or "") in batch_ids:
                         counts = fix_product(p, token, domain, handle_updates.get(str(p.get("id") or "")), pricing_config)
                         if not counts["fix_errors"]:
-                            verify = shopify_graphql("query VerifyProcessedProduct($id:ID!){product(id:$id){id status updatedAt tags}}", {"id":p["id"]}, token, domain).get("product") or {}
+                            verify = shopify_graphql("query VerifyProcessedProduct($id:ID!){product(id:$id){id title status updatedAt tags}}", {"id":p["id"]}, token, domain).get("product") or {}
                             if str(verify.get("status") or "").upper() == "ACTIVE" and not is_marketing_blocked(verify):
-                                manifest_rows[str(p["id"])] = {"status":"processed","updated_at":verify.get("updatedAt"),"title":p.get("title")}
+                                manifest_rows[str(p["id"])] = {"status":"processed","updated_at":verify.get("updatedAt"),"title":verify.get("title")}
+                                processed_batch.append({"id":str(p["id"]),"title":verify.get("title"),"updated_at":verify.get("updatedAt")})
                                 atomic_json(manifest_path, {"schema_version":1,"updated_at":now_iso(),"products":manifest_rows})
                     else:
                         counts = {"price_variants_fixed":0,"compare_at_prices_removed":0,"obsolete_tags_removed":0,
@@ -662,7 +664,7 @@ def run():
         "obsolete_tags_removed":cleaned,"product_types_filled":types_filled,
         "handles_cleaned":handles_cleaned,"fix_errors":fix_errors,
         "shopify_batch_writeback":{"batch_limit":15,"eligible_this_cycle":len(eligible_batch) if admin_status=="authenticated" else 0,
-            "processed_manifest":str(DATA_DIR / "shopify-processed-products.json")},
+            "processed_this_cycle":processed_batch,"processed_manifest":str(DATA_DIR / "shopify-processed-products.json")},
         "admin_auth":admin_status,"admin_credential_source":admin_source,
         "issues":issues_after
     })
@@ -692,7 +694,7 @@ def run():
         "compare_at_prices_removed":compare_at_removed,"products_drafted":drafted_count,"sourcing_audit":sourcing_audit,"pricing_audit":pricing_audit,
         "product_types_filled":types_filled,"handles_cleaned":handles_cleaned,
         "shopify_batch_writeback":{"batch_limit":15,"eligible_this_cycle":len(eligible_batch) if admin_status=="authenticated" else 0,
-            "processed_manifest":str(DATA_DIR / "shopify-processed-products.json")},
+            "processed_this_cycle":processed_batch,"processed_manifest":str(DATA_DIR / "shopify-processed-products.json")},
         "issues_fixed_this_run":max(0,len(issues_before)-len(issues_after)),"admin_auth":admin_status,
         "catalog_source":source,"selected_product":candidate.get("title") if candidate else None,
         "selected_product_id":candidate.get("id") if candidate else None,
