@@ -523,12 +523,17 @@ function registerJarvisWorkforce(app, {apiKey, metaConnection, shopifyGraphQL} =
     const takedownTimer=setTimeout(()=>void removeKnownIncorrectBrushPosts(),15000);
     takedownTimer.unref?.();
   }
-  const assetRoot=path.resolve(unifiedAssetsDir);
+  const assetRoots=[...new Set([path.resolve(unifiedAssetsDir),
+    path.resolve(process.env.PILOT_DATA_DIR||'/data/marketing','assets'),
+    path.resolve('/data/assets'),path.resolve('/data/marketing/assets')])];
   app.get('/marketing-assets/:name',(req,res)=>{
     const name=String(req.params.name||'');
   if(!/^[a-f0-9]{64}\.(?:jpg|mp4)$/.test(name))return res.status(404).end();
-    res.set('Cache-Control','public, max-age=300');
-    return res.sendFile(path.join(assetRoot,name),error=>{if(error&&!res.headersSent)res.status(error.statusCode||404).end();});
+    let assetPath=null;
+    for(const root of assetRoots){const candidate=path.join(root,name);try{const info=fs.statSync(candidate);if(info.isFile()&&info.size>0){assetPath=candidate;break;}}catch{}}
+    if(!assetPath)return res.status(404).end();
+    res.set('Cache-Control','public, max-age=604800, immutable').set('X-Content-Type-Options','nosniff');
+    return res.sendFile(assetPath,error=>{if(error&&!res.headersSent)res.status(error.statusCode||404).end();});
   });
   if (!autopilotScheduler) {
     autopilotScheduler = createAutopilotScheduler({
