@@ -7,7 +7,7 @@ rotation/content state. Social publication remains delegated to the reviewed
 Meta/Zernio publisher in the Node runtime.
 """
 from __future__ import annotations
-import json, os, random, re, sys, tempfile, traceback, unicodedata
+import json, math, os, random, re, sys, tempfile, traceback, unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlencode
 from datetime import datetime, timezone, timedelta
@@ -485,7 +485,35 @@ def diagnostics(products):
                     "variant_id":variant.get("id"),"price":price,"compare_at_price":compare,"issue":kind})
     return issues
 
-def select_product(products, state, hooks):
+def verified_product_net_margin_percent(product, pricing_config):
+    variants = (product.get("variants") or {}).get("nodes", [])
+    available = [variant for variant in variants if variant.get("availableForSale") is True]
+    if not available:
+        return None
+    margins = []
+    for variant in available:
+        cost = (variant.get("inventoryItem") or {}).get("unitCost") or {}
+        currency = str(cost.get("currencyCode") or "").upper()
+        try:
+            price = float(variant.get("price"))
+            unit_cost = float(cost.get("amount"))
+        except (TypeError, ValueError):
+            return None
+        if currency != "EUR" or not (price > 0 and unit_cost >= 0 and
+                                     math.isfinite(price) and math.isfinite(unit_cost)):
+            return None
+        shipping = (pricing_config["DE_SHIPPING_COST_UNDER_50_EUR"]
+                    if price < pricing_config["DE_FREE_SHIPPING_THRESHOLD_EUR"] else 0.0)
+        payment_fee = (price * pricing_config["PAYMENT_FEE_PERCENT"] / 100.0
+                       + pricing_config["PAYMENT_FEE_FIXED_EUR"])
+        margins.append((price - unit_cost - shipping - payment_fee) / price * 100.0)
+    return sum(margins) / len(margins)
+
+
+def select_product(products, state, hooks, pricing_config=None, image_results=None):
+    pricing_config = pricing_config or enterprise_pricing_config()
+    if image_results is None:
+        image_results = verified_images(products)
     history = state.get("rotation_history", [])
     cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
     recent = []
@@ -498,14 +526,24 @@ def select_product(products, state, hooks):
             pass
     blocked = {str(x.get("product_id")) for x in recent}
     last_four = {str(x.get("product_id")) for x in history[-4:]}
-    candidates = [p for p in products if not is_marketing_blocked(p) and product_video_hook(p)
-        and str(p.get("id")) not in blocked and str(p.get("id")) not in last_four]
-    if not candidates:
-        candidates = [p for p in products if not is_marketing_blocked(p) and product_video_hook(p)
-            and str(p.get("id")) not in last_four]
+    ranked = []
+    for product in products:
+        product_id = str(product.get("id") or "")
+        if is_marketing_blocked(product) or not product_video_hook(product):
+            continue
+        if image_results.get(product_id) is not True:
+            continue
+        margin = verified_product_net_margin_percent(product, pricing_config)
+        if margin is not None:
+            ranked.append((margin, product))
+    ranked.sort(key=lambda row: (-row[0], str(row[1].get("id") or "")))
+    fresh = [(margin, product) for margin, product in ranked
+             if str(product.get("id")) not in blocked and str(product.get("id")) not in last_four]
+    candidates = fresh or [(margin, product) for margin, product in ranked
+                           if str(product.get("id")) not in last_four]
     if not candidates:
         return None, None, None
-    candidate = candidates[0]
+    candidate = candidates[0][1]
     hook = product_video_hook(candidate)
     used = {str(x.get("hook","")).casefold().strip() for x in hooks}
     if hook.casefold().strip() in used:
@@ -576,6 +614,7 @@ def run():
         "min_net_margin_percent":None,"price_changes":0,"compare_at_unverified_removed":0,
         "config":pricing_config}
     products, source = [], "public_products_json"
+    image_results = {}
     issues_before = []
     if domain:
         try:
@@ -679,6 +718,7 @@ def run():
         products = public_catalog()
         source = "public_products_json_fallback"
         issues_before = diagnostics(products)
+        image_results = verified_images(products)
     safe_products = [p for p in products if str(p.get("status") or "").upper()=="ACTIVE" and not is_marketing_blocked(p)]
     feed = {"generated_at":now_iso(),"source":source,"products":safe_products}
     atomic_json(DATA_DIR / "active-feed.json", feed)
@@ -698,7 +738,8 @@ def run():
     hooks = read_json(HOOK_FILE, [])
     if isinstance(hooks, dict): hooks = hooks.get("events", [])
     if not isinstance(hooks, list): hooks = []
-    candidate, hook, caption = select_product(safe_products, prior, hooks)
+    candidate, hook, caption = select_product(safe_products, prior, hooks,
+        pricing_config=pricing_config, image_results=image_results)
     if candidate and hook:
         product_id = str(candidate.get("id") or "")
         event = {"at":now_iso(),"product_id":product_id,"hook":hook,"status":"prepared"}
