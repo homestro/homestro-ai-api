@@ -25,7 +25,11 @@ function createEnterpriseOrchestrator({dataDir='/data',env=process.env}={}){
   try{state=JSON.parse(await fs.readFile(statePath,'utf8'));}catch(error){if(error.code!=='ENOENT')throw error;}
   if(!Array.isArray(state.cycles))state.cycles=[];
   state.cycles.push(report);state.cycles=state.cycles.slice(-100);
-  state.latest=report;state.updated_at=new Date().toISOString();
+    const priorLatches=Array.isArray(state.stop_loss_products)?state.stop_loss_products:[];
+  const latchMap=new Map(priorLatches.filter(x=>/^\d{1,30}$/.test(String(x.product_id||''))).map(x=>[String(x.product_id),x]));
+  for(const item of report.stop_loss?.products||[])if(item.latched)latchMap.set(String(item.product_id),item);
+  state.stop_loss_products=[...latchMap.values()];
+state.latest=report;state.updated_at=new Date().toISOString();
   const social=report.agents?.AGENT_07||{};
   state.fb_post_id=social.fb_post_ids?.[0]||state.fb_post_id||null;
   state.ig_media_id=social.ig_media_ids?.[0]||state.ig_media_id||null;
@@ -42,6 +46,44 @@ function createEnterpriseOrchestrator({dataDir='/data',env=process.env}={}){
       String(env.DRY_RUN||'').toLowerCase()==='true'&&Number(env.MAX_DAILY_AD_SPEND_EUR||0)===0&&
       Number(env.PILOT_AD_MAX_BUDGET_EUR||0)===0&&Number(env.MARKETING_BUDGET_LIMIT||0)===0;
    const brain=context.brain||{},marketing=context.marketing||{},publisher=marketing.publisher||{};
+   const priorState=(()=>{try{return JSON.parse(require('node:fs').readFileSync(statePath,'utf8'));}catch{return {};}})();
+   const priorStops=Array.isArray(priorState.stop_loss_products)?priorState.stop_loss_products:[];
+   const stopLossMap=new Map(priorStops.filter(x=>/^\d{1,30}$/.test(String(x.product_id||''))).map(x=>[String(x.product_id),{...x,latched:true}]));
+   const performance=Array.isArray(context.productPerformance)?context.productPerformance:
+     Array.isArray(context.product_performance)?context.product_performance:[];
+   const testBudget=Number(env.PILOT_PRODUCT_TEST_BUDGET_EUR||0),minNetMargin=20;
+   for(const item of performance){
+    const productId=String(item.product_id||item.productId||'');
+    if(!/^\d{1,30}$/.test(productId))continue;
+    const spend=Number(item.test_spend_eur??item.spend_eur??0),orders=Number(item.attributed_orders??item.orders??0);
+    const margin=Number(item.net_margin_percent),marginVerified=item.net_margin_verified===true;
+    const reason=marginVerified&&Number.isFinite(margin)&&margin<minNetMargin?'NET_MARGIN_BELOW_20_PERCENT':
+      testBudget>0&&Number.isFinite(spend)&&spend>=testBudget&&orders===0?'TEST_BUDGET_EXHAUSTED_NO_ORDER':null;
+    if(reason&&!stopLossMap.has(productId)){
+     const latch={product_id:productId,latched:true,reason,test_spend_eur:spend,attributed_orders:orders,
+      net_margin_percent:marginVerified&&Number.isFinite(margin)?margin:null,latched_at:new Date().toISOString(),promotion_disabled:false};
+     if(typeof context.disableProductPromotion==='function'){
+      try{await context.disableProductPromotion(productId,{reason,test_spend_eur:spend,min_net_margin_percent:minNetMargin});
+       latch.promotion_disabled=true;}catch(error){latch.actuator_error=String(error?.message||'PROMOTION_DISABLE_FAILED').slice(0,120);}
+     }else latch.actuator_error='PRODUCT_PROMOTION_DISABLE_CALLBACK_MISSING';
+     stopLossMap.set(productId,latch);
+    }
+   }
+   for(const latch of stopLossMap.values()){
+    if(latch.promotion_disabled!==true&&typeof context.disableProductPromotion==='function'){
+     try{await context.disableProductPromotion(String(latch.product_id),{reason:latch.reason,latched:true});
+      latch.promotion_disabled=true;delete latch.actuator_error;}
+     catch(error){latch.actuator_error=String(error?.message||'PROMOTION_DISABLE_FAILED').slice(0,120);}
+    }
+   }
+   const allStopLossProducts=[...stopLossMap.values()];
+   const allStopLossDisabled=allStopLossProducts.every(x=>x.promotion_disabled===true);
+   const paymentEvidence=context.paymentEvidence||{};
+   const paidEnabled=String(env.PAID_ADS_ENABLED||'').toLowerCase()==='true';
+   const dryRun=String(env.DRY_RUN||'').toLowerCase()==='true',dailyCap=Number(env.MAX_DAILY_AD_SPEND_EUR||0);
+   const paidGuardReady=paidEnabled&&!dryRun&&dailyCap>0&&dailyCap<=15&&testBudget>0&&
+     paymentEvidence.attribution_verified===true&&performance.length>0&&
+     typeof context.disableProductPromotion==='function'&&allStopLossDisabled;
    const agents={};
    const runAgent=async(key,name,work)=>{
     const at=new Date().toISOString();
@@ -111,9 +153,14 @@ function createEnterpriseOrchestrator({dataDir='/data',env=process.env}={}){
       reason:!signatureConfigured?'SHOPIFY_WEBHOOK_SECRET_MISSING':!shopConfigured?'SHOPIFY_STORE_DOMAIN_MISSING':null,
       order_count:Number(feedback.orders||0),revenue_cents:Number(feedback.revenue_cents||0),funnel_events:Number(feedback.funnel_events||0),ledger_path:'/data/company-ledger.json'};
    });
-   await runAgent('AGENT_09','ROAS_And_Budget_Allocator',async()=>({status:locked?'zero_spend_locked':'blocked_budget_lock_invalid',
+   await runAgent('AGENT_09','ROAS_And_Budget_Allocator',async()=>({status:locked?'zero_spend_locked':paidGuardReady?'guarded_ready':'blocked_stop_loss_not_enforceable',
       ad_spend_eur:0,roas:context.feedback?.roas??null,roas_status:context.feedback?.roas_status||'UNAVAILABLE_ZERO_SPEND',
-      winner_products:[],demotions:0,reason:'No attributed conversion and traffic evidence; no product demotions performed'}));
+      max_daily_ad_spend_eur:Math.min(Number.isFinite(dailyCap)?dailyCap:0,15),product_test_budget_eur:testBudget,
+      min_net_margin_percent:minNetMargin,stop_loss_triggered_products:allStopLossProducts.map(x=>x.product_id),
+      promotion_disable_confirmed:allStopLossDisabled,attribution_verified:paymentEvidence.attribution_verified===true,
+      winner_products:[],demotions:allStopLossProducts.length,
+      reason:locked?'PAID_ADS_LOCKED_ZERO_SPEND':paidGuardReady?'VERIFIED_ATTRIBUTION_AND_STOP_LOSS_READY':
+        'Require signed product attribution, per-product test budget, verified margin data, and promotion-disable callback'}));
    await runAgent('AGENT_10','MS_Handwerkservice_Local_Division',async()=>({status:brain.ms_handwerk_ready?'ready':'degraded',
       data_path:'/data/ms-handwerk-campaigns.json',location:'Kempten PLZ 87xxx',paid_spend_eur:0,
       compliant_claims_only:true,claims:['Saubere und zuverlässige Arbeit','Faire Preise','Kurzfristige Termine möglich','Kostenlose Besichtigung']}));
@@ -121,6 +168,9 @@ function createEnterpriseOrchestrator({dataDir='/data',env=process.env}={}){
    const blockerCount=Object.values(agents).filter(a=>['blocked','degraded','failed','guardrail_violation'].includes(a.status)).length;
    const report={schema_version:1,cycle_id:id,trigger:context.trigger||'scheduled',status:locked?(blockerCount?'completed_with_blockers':'completed'):'failed',
       started_at:started,completed_at:new Date().toISOString(),financial_lock:{valid:locked,paid_ads_enabled:false,dry_run:true,max_daily_ad_spend_eur:0},ad_spend_eur:0,
+      stop_loss:{minimum_net_margin_percent:minNetMargin,product_test_budget_eur:testBudget>0?testBudget:null,
+        active_product_ids:allStopLossProducts.map(x=>x.product_id),promotion_disable_confirmed:allStopLossDisabled,
+        products:allStopLossProducts},
       kpis:{active_products:Number(brain.products_synced||0),feed_items:Number(context.feed?.item_count||0),orders:Number(context.feedback?.orders||0),revenue_cents:Number(context.feedback?.revenue_cents||0),roas:context.feedback?.roas??null},agents};
    await save(report);return report;
   })().finally(()=>{running=null;});

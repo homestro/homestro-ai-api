@@ -50,6 +50,11 @@ class PaymentWebhookStore:
                 CREATE TABLE IF NOT EXISTS payment_evidence (
                     order_hash TEXT PRIMARY KEY, paid_at TEXT, blocked INTEGER NOT NULL DEFAULT 0);
                 CREATE TABLE IF NOT EXISTS payment_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS pilot_attributed_order_products (
+                    order_hash TEXT NOT NULL, product_id TEXT NOT NULL, variant_id TEXT NOT NULL,
+                    campaign TEXT NOT NULL, ad TEXT NOT NULL, attributed_at TEXT NOT NULL,
+                    blocked INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY(order_hash, product_id, variant_id));
             """)
             from .order_economics import initialize
 
@@ -105,6 +110,29 @@ class PaymentWebhookStore:
 
             record_paid_order(db, topic=topic, payload=payload, order_hash=order_hash,
                               blocked=blocked, env=env or {}, now=now)
+            if blocked:
+                db.execute("UPDATE pilot_attributed_order_products SET blocked=1 WHERE order_hash=?", (order_hash,))
+            elif topic == "orders/paid" and paid_at:
+                # Product IDs are trusted for campaign attribution only when the
+                # signed pilot_ref + matching UTM campaign/ad produced an economics row.
+                attribution = db.execute(
+                    "SELECT campaign,ad,blocked FROM pilot_order_economics WHERE order_hash=?",
+                    (order_hash,),
+                ).fetchone()
+                if attribution and not attribution[2]:
+                    lines = payload.get("line_items") or []
+                    if isinstance(lines, list):
+                        for line in lines[:200]:
+                            if not isinstance(line, dict):
+                                continue
+                            product_id, variant_id = str(line.get("product_id") or ""), str(line.get("variant_id") or "")
+                            if (re.fullmatch(r"[1-9]\d{0,29}", product_id)
+                                    and re.fullmatch(r"[1-9]\d{0,29}", variant_id)):
+                                db.execute(
+                                    "INSERT OR IGNORE INTO pilot_attributed_order_products "
+                                    "(order_hash,product_id,variant_id,campaign,ad,attributed_at) VALUES (?,?,?,?,?,?)",
+                                    (order_hash, product_id, variant_id, attribution[0], attribution[1], paid_at),
+                                )
             db.execute("INSERT INTO payment_state VALUES ('last_authenticated_delivery',?) "
                        "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (now.isoformat(),))
         return {"accepted": True, "duplicate": False, "purchase_evidence_added": added}
@@ -112,13 +140,32 @@ class PaymentWebhookStore:
     def evidence(self, *, now: datetime | None = None) -> dict[str, Any]:
         now = now or datetime.now(UTC)
         with closing(self.connect()) as db:
+            window = ((now - timedelta(minutes=15)).isoformat(), now.isoformat())
             count = db.execute("SELECT count(*) FROM payment_evidence WHERE blocked=0 AND paid_at>=? AND paid_at<=?",
-                ((now - timedelta(minutes=15)).isoformat(), now.isoformat())).fetchone()[0]
+                window).fetchone()[0]
+            attributed = db.execute(
+                "SELECT count(DISTINCT e.order_hash),count(DISTINCT p.product_id) "
+                "FROM payment_evidence e JOIN pilot_order_economics o ON o.order_hash=e.order_hash "
+                "JOIN pilot_attributed_order_products p ON p.order_hash=e.order_hash "
+                "WHERE e.blocked=0 AND o.blocked=0 AND p.blocked=0 AND e.paid_at>=? AND e.paid_at<=?",
+                window,
+            ).fetchone()
+            product_ids = [row[0] for row in db.execute(
+                "SELECT DISTINCT p.product_id FROM payment_evidence e "
+                "JOIN pilot_order_economics o ON o.order_hash=e.order_hash "
+                "JOIN pilot_attributed_order_products p ON p.order_hash=e.order_hash "
+                "WHERE e.blocked=0 AND o.blocked=0 AND p.blocked=0 AND e.paid_at>=? AND e.paid_at<=? "
+                "ORDER BY p.product_id LIMIT 100", window
+            ).fetchall()]
             row = db.execute("SELECT value FROM payment_state WHERE key='last_authenticated_delivery'").fetchone()
+        verified_attribution = bool(attributed and attributed[0] > 0 and attributed[1] > 0)
         return {"verified": count > 0, "source": "shopify_signed_payment_webhook", "qualifying_orders": count,
-                "attribution_verified": False, "window_minutes": 15, "checked_at": now.isoformat(),
+                "attribution_verified": verified_attribution, "attributed_orders": attributed[0] if attributed else 0,
+                "attributed_product_count": attributed[1] if attributed else 0, "attributed_product_ids": product_ids,
+                "window_minutes": 15, "checked_at": now.isoformat(),
                 "last_authenticated_delivery": row[0] if row else None,
-                "reason": "FRESH_PAID_DE_AT_ORDER" if count else "NO_FRESH_SIGNED_PAYMENT"}
+                "reason": "SIGNED_UTM_WITH_ORDER_PRODUCT_IDS" if verified_attribution else
+                          ("FRESH_PAID_DE_AT_ORDER" if count else "NO_FRESH_SIGNED_PAYMENT")}
 
 
 async def receive_payment(*, raw: bytes, headers: Mapping[str, str], route: str,

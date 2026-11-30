@@ -5,6 +5,8 @@ import {compilePost} from './localization.js';
 import {trackedDestination} from './tracking.js';
 import {ZernioOrganic} from './zernio.js';
 import {channelPolicy,repeatedMedia} from './publishing-policy.js';
+import {extractMedia,carouselAssetKey} from './media.js';
+import {germanHook} from './video-story.js';
 
 export function socialConfig(env,base) {
   const enabled=String(env.PILOT_SOCIAL_ENABLED).toLowerCase()==='true';
@@ -19,7 +21,7 @@ export function socialConfig(env,base) {
   if(accounts.pinterest && !boardId)fail('PINTEREST_BOARD_REQUIRED');
   return {apiKey:env.ZERNIO_API_KEY,accounts,boardId,boardIds:boardId?[boardId]:[],
     publicOrigin:base.publicOrigin,shopOrigin:'https://homestro.de',
-    publishingEnabled:String(env.PILOT_SOCIAL_PUBLISH_ENABLED).toLowerCase()==='true'};
+    publishingEnabled:String(env.PILOT_PUBLISH_ENABLED).toLowerCase()==='true'||String(env.PILOT_SOCIAL_PUBLISH_ENABLED).toLowerCase()==='true'};
 }
 
 export function eligible(p,cfg) {
@@ -27,18 +29,35 @@ export function eligible(p,cfg) {
     !cfg.excludedProductIds?.includes(p.id) && p.variants?.some(v=>v.available && Number(v.price)>0);
 }
 
+function productImageFallback(p,cfg,index=0) {
+  const images=extractMedia(p.media).images.filter(raw=>{
+    try{const u=new URL(raw);return u.protocol==='https:'&&(u.hostname==='cdn.shopify.com'||(u.hostname==='homestro.de'&&u.pathname.startsWith('/cdn/shop/')))&&!u.username&&!u.password&&!u.port;}catch{return false;}
+  });
+  const image=images[index];if(!image)return null;
+  const key=carouselAssetKey(image);
+  return {format:'image',videoURL:null,imageURLs:[new URL('/marketing-assets/'+key+'.jpg',cfg.publicOrigin).href],
+    fallback:'verified_shopify_product_image',hook:germanHook(p.localized||{},'')};
+}
 export function prepareSocial(p,channel,cfg) {
-  if(!eligible(p,cfg)||!p.localized||!p.asset||p.asset.previewOnly)fail('SOCIAL_SOURCE_NOT_READY');
+  if(!eligible(p,cfg)||!p.localized)fail('SOCIAL_SOURCE_NOT_READY');
   productURL(p.url);
-  const result=compilePost(p,channel,p.asset,cfg);
-  if(channel==='tiktok'&&result.format!=='reels')fail('TIKTOK_VIDEO_REQUIRED');
+  let asset=p.asset;
+  const validPublicReel=value=>{
+    try{const u=new URL(value);return u.origin===cfg.publicOrigin&&!u.search&&!u.hash&&/^\/marketing-assets\/[a-f0-9]{64}\.mp4$/.test(u.pathname);}catch{return false;}
+  };
+  // Missing or non-public MP4s fall back to a Shopify CDN image, validated by
+  // ensureAssets before provider submission. TikTok continues to require video.
+  if(!asset||asset.previewOnly||(asset.format==='reels'&&!validPublicReel(asset.videoURL)))
+    asset=productImageFallback(p,cfg);
+  if(!asset)fail('SOCIAL_SOURCE_NOT_READY');
+  if(channel==='tiktok'&&asset.format!=='reels')fail('TIKTOK_VIDEO_REQUIRED');
+  const localized={...p.localized,hook:germanHook(p.localized,'')};
+  const result=compilePost({...p,localized},channel,asset,cfg);
   result.title=result.title.slice(0,channel==='pinterest'?100:result.format==='reels'?150:90);
   result.productURL=result.link;
   if(channel==='pinterest'){
     result.boardId=cfg.boardId;
     if(result.format!=='reels'){result.imageURLs=result.imageURLs.slice(0,1);result.format='image';}
-    // Pinterest accepts the shop destination, not our Railway click redirect.
-    // Preserve attribution through Shopify UTM parameters and the strict shop allowlist.
     result.productURL=trackingLink(p.url,'pinterest',result.format);
     if(result.caption.length>800)fail('PINTEREST_COPY_LIMIT');
   }
@@ -121,7 +140,7 @@ export class SocialCoordinator {
         queued+=r.rowCount;
       }catch(e){log('SOCIAL_PREPARATION_PENDING',{productId:p.id,channel,reason:codeOf(e)});}
     }
-    if(this.cfg.autonomyEnabled)await this.pool.query(`UPDATE marketing_social_posts s
+    if(this.cfg.autonomyEnabled||this.cfg.publishingEnabled)await this.pool.query(`UPDATE marketing_social_posts s
       SET status='approved',approved_by='auto-verified-shopify-organic-v1',approved_at=now(),updated_at=now(),
         payload=jsonb_set(s.payload,'{requiresReview}','false'::jsonb)
       FROM marketing_products p WHERE s.product_id=p.id AND s.channel IN ('pinterest','facebook','instagram')
@@ -266,7 +285,31 @@ export class SocialCoordinator {
             await client.query("UPDATE marketing_social_posts SET status='superseded',error_code='SOCIAL_SOURCE_CHANGED' WHERE id=$1",[job.id]);continue;
           }
           if(job.payload.requiresVisualReview)fail('IMPORTED_VISUAL_REVIEW_REQUIRED');
-          if(this.ensureAssets)await this.ensureAssets(job,p);
+          if(this.ensureAssets){
+            try{await this.ensureAssets(job,p);}
+            catch(error){
+              const reason=codeOf(error);
+              const canPhotoRecover=job.payload.format==='reels'&&['APPROVED_VIDEO_ASSET_MISSING','PUBLIC_VIDEO_ASSET_NOT_HTTP_200','UNTRUSTED_PUBLISH_ASSET'].includes(reason);
+              const canRetryPhoto=job.payload.fallback==='verified_shopify_product_image'&&['APPROVED_ASSET_SOURCE_UNAVAILABLE','APPROVED_ASSET_RESTORE_UNCONFIRMED'].includes(reason);
+              if(!canPhotoRecover&&!canRetryPhoto)throw error;
+              let recovered=false;
+              const candidates=extractMedia(p.media).images.filter(raw=>{try{const u=new URL(raw);return u.protocol==='https:'&&(u.hostname==='cdn.shopify.com'||(u.hostname==='homestro.de'&&u.pathname.startsWith('/cdn/shop/')))&&!u.username&&!u.password&&!u.port;}catch{return false;}});
+              for(let i=0;i<candidates.length&&!recovered;i++){
+                const fallback=productImageFallback(p,this.cfg,i);if(!fallback)continue;
+                const localized={...p.localized,hook:germanHook(p.localized,'')};
+                const payload=compilePost({...p,localized},job.channel,fallback,this.cfg);
+                payload.productRevision=p.revision;payload.adSpendEUR=0;payload.requiresReview=false;
+                const candidateJob={...job,payload};
+                try{
+                  await this.ensureAssets(candidateJob,p);
+                  await client.query('UPDATE marketing_social_posts SET payload=$2::jsonb,error_code=NULL,updated_at=now() WHERE id=$1',[job.id,JSON.stringify(payload)]);
+                  job.payload=payload;recovered=true;
+                  log('SOCIAL_IMAGE_FALLBACK_READY',{postId:job.id,productId:p.id,channel:job.channel,source:'shopify_cdn'});
+                }catch(fallbackError){if(!['APPROVED_ASSET_SOURCE_UNAVAILABLE','APPROVED_ASSET_RESTORE_UNCONFIRMED'].includes(codeOf(fallbackError)))throw fallbackError;}
+              }
+              if(!recovered)throw error;
+            }
+          }
           await client.query("UPDATE marketing_social_posts SET status='publishing',attempted_at=now(),updated_at=now() WHERE id=$1",[job.id]);
           claimed=true;
           // Mint only on the actual send; time-dependent tags must never change draft hashes.
