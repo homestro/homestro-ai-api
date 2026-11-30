@@ -498,29 +498,52 @@ def select_product(products, state, hooks):
             pass
     blocked = {str(x.get("product_id")) for x in recent}
     last_four = {str(x.get("product_id")) for x in history[-4:]}
-    candidates = [p for p in products if not is_marketing_blocked(p) and str(p.get("id")) not in blocked and str(p.get("id")) not in last_four]
+    candidates = [p for p in products if not is_marketing_blocked(p) and product_video_hook(p)
+        and str(p.get("id")) not in blocked and str(p.get("id")) not in last_four]
     if not candidates:
-        candidates = [p for p in products if not is_marketing_blocked(p) and str(p.get("id")) not in last_four]
+        candidates = [p for p in products if not is_marketing_blocked(p) and product_video_hook(p)
+            and str(p.get("id")) not in last_four]
     if not candidates:
         return None, None, None
     candidate = candidates[0]
-    stem = re.sub(r"\s+", " ", re.sub(r"[^\w\säöüÄÖÜß-]", "", str(candidate.get("title") or "dieses Produkt"))).strip()
-    stem = stem[:75] or "dieses Produkt"
-    recipes = [
-        f"Wenn {stem} im Alltag Zeit kostet: Diese Lösung macht den nächsten Schritt leichter.",
-        f"Genug von kleinen Umwegen bei {stem}? So wird die tägliche Nutzung einfacher.",
-        f"Du brauchst bei {stem} eine praktische Lösung statt zusätzlichem Aufwand?",
-        f"Mehr Ruhe bei {stem}: Entdecke eine einfache Lösung für deinen Alltag.",
-        f"Der Alltag ist schon voll genug. {stem} kann dir einen Handgriff abnehmen.",
-        f"Schluss mit unnötigem Aufwand rund um {stem} – entdecke die praktische Alternative."
-    ]
+    hook = product_video_hook(candidate)
     used = {str(x.get("hook","")).casefold().strip() for x in hooks}
-    random.shuffle(recipes)
-    hook = next((x for x in recipes if x.casefold().strip() not in used), None)
-    if not hook:
-        return candidate, None, None
+    if hook.casefold().strip() in used:
+        hook = next((row for row in product_video_hooks(candidate) if row.casefold().strip() not in used), hook)
     caption = hook + "\n\n" + CTA
     return candidate, hook, caption
+
+def product_video_hooks(product):
+    title = str(product.get("title") or "")
+    details = str(product.get("descriptionHtml") or "")
+    evidence = title + " " + details + " " + str(product.get("productType") or "")
+    cases = [
+        (r"satin.?haube|schlaf.?haube|duschhaube|bonnet", ["Nächtliches Haar-Chaos bei langem Haar?","Bleibt langes Haar nachts oft hängen?","Suchst du nachts mehr Schutz fürs Haar?"]),
+        (r"kopfband für hunde|hund.*(beruhig|angst)|calming.*dog", ["Bad, Reise oder Lärm – wird dein Hund unruhig?","Ist dein Hund bei Lärm schnell unruhig?","Ungewohnte Situationen stressen deinen Hund?"]),
+        (r"schlafmaske|sleep mask", ["Stört Licht deine Ruhepause?","Licht im Zimmer hält dich wach?","Du möchtest es beim Ausruhen dunkler?"]),
+        (r"kabel.*organizer|elektronik.?organizer|usb.*aufbewahrung", ["Kabel und Ladegeräte lose in der Tasche?","Kleine Kabel – immer schwer zu finden?","Suchst du Ordnung für dein Zubehör?"]),
+        (r"auto.?handyhalter|magsafe|lüftungs.?clip|handyhalter|smartphone.*ständer|telefonhalter|faltbar.*(smartphone|handy)", ["Wohin mit dem Smartphone im Auto?","Willst du dein Handy beim Video stabil abstellen?","Du brauchst einen verstellbaren Platz fürs Handy?"]),
+        (r"waschhandschuh|mikrofaser.*chenille", ["Staub und Schmutz am Auto?","Schonende Autopflege ist dir wichtig?","Du möchtest dein Fahrzeug selbst reinigen?"]),
+        (r"katzen.*spielzeug|katzenspiel|cat toy", ["Deine Katze braucht Abwechslung?","Suchst du Beschäftigung für deine Katze?","Wenn die Katze spielen möchte – was dann?"]),
+        (r"reisetasche|duffel|reise.*tasche", ["Zu wenig Platz für den nächsten Ausflug?","Brauchst du eine Tasche für unterwegs?","Reisegepäck soll sich einfach verstauen lassen?"]),
+        (r"nachtlicht|led.*licht|pilz", ["Der Weg durchs Zimmer ist nachts dunkel?","Ein sanftes Licht fürs Schlafzimmer gesucht?","Möchtest du nachts schnell Licht im Raum?"]),
+        (r"seifenblasen.*(?:pistole|handgerät|gerät|maschine)|bubble.?gun", ["Kleine Gäste suchen noch eine Spielidee?","Wenig Bewegung beim Kinderfest?","Du suchst draußen nach buntem Spielspaß?"]),
+        (r"zahn.?bürste|zahnpflege.*hund|fingerzahnbürste", ["Die Zahnpflege beim Haustier ist schwierig?","Möchtest du die Zahnpflege vereinfachen?","Sanfte Zahnpflege für Hund und Katze?"])
+    ]
+    for pattern, hooks in cases:
+        if re.search(pattern, evidence, re.I):
+            try: seed = int(product_id_number(product) or "0")
+            except ValueError: seed = 0
+            return [hooks[(seed + n) % len(hooks)] for n in range(len(hooks))]
+    return []
+
+def product_video_hook(product):
+    hooks = product_video_hooks(product)
+    if not hooks:
+        return None
+    try: seed = int(product_id_number(product) or "0")
+    except ValueError: seed = 0
+    return hooks[seed % len(hooks)]
 
 def update_ms_campaigns():
     path = DATA_DIR / "ms-handwerk-campaigns.json"
