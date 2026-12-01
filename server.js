@@ -1681,7 +1681,7 @@ async function collectMetaProductPerformance({brain={},feedback={},webhookReadin
    const current=new URL(next);if(current.hostname!=='graph.facebook.com')throw new Error('META_PAGINATION_HOST_REJECTED');
    const response=await fetch(current,{signal:AbortSignal.timeout(20000)});
    let body={};try{body=await response.json();}catch{}
-   if(!response.ok||body.error)throw new Error('META_GRAPH_HTTP_'+response.status+'_CODE_'+String(body.error?.code||'UNKNOWN'));
+   if(!response.ok||body.error){const detail=String(body.error?.message||'').slice(0,120);throw new Error('META_GRAPH_HTTP_'+response.status+'_CODE_'+String(body.error?.code||'UNKNOWN')+(detail?'_MSG_'+detail:''));}
    rows.push(...(Array.isArray(body.data)?body.data:[]));next=body.paging?.next||null;pages++;
   }
   if(next)throw new Error('META_INSIGHTS_PAGE_LIMIT');
