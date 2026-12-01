@@ -57,8 +57,10 @@ state.latest=report;state.updated_at=new Date().toISOString();
     if(!/^\d{1,30}$/.test(productId))continue;
     const spend=Number(item.test_spend_eur??item.spend_eur??0),orders=Number(item.attributed_orders??item.orders??0);
     const margin=Number(item.net_margin_percent),marginVerified=item.net_margin_verified===true;
+    const roas=Number(item.roas),targetRoas=Number(env.PILOT_TARGET_ROAS||1);
     const reason=marginVerified&&Number.isFinite(margin)&&margin<minNetMargin?'NET_MARGIN_BELOW_20_PERCENT':
-      item.spend_verified===true&&item.attributed_orders_verified===true&&testBudget>0&&Number.isFinite(spend)&&spend>=testBudget&&orders===0?'TEST_BUDGET_EXHAUSTED_NO_ORDER':null;
+      item.roas_verified===true&&Number.isFinite(roas)&&Number.isFinite(targetRoas)&&targetRoas>0&&roas<targetRoas?'TARGET_ROAS_BELOW_MIN':
+      item.spend_verified===true&&item.attributed_orders_verified===true&&item.attribution_verified===true&&item.utm_term_product_id_matches===true&&testBudget>0&&Number.isFinite(spend)&&spend>=testBudget&&orders===0?'TEST_BUDGET_EXHAUSTED_NO_ORDER':null;
     if(reason&&!stopLossMap.has(productId)){
      const latch={product_id:productId,latched:true,reason,test_spend_eur:spend,attributed_orders:orders,
       net_margin_percent:marginVerified&&Number.isFinite(margin)?margin:null,latched_at:new Date().toISOString(),promotion_disabled:false};
@@ -82,7 +84,8 @@ state.latest=report;state.updated_at=new Date().toISOString();
    const paidEnabled=String(env.PAID_ADS_ENABLED||'').toLowerCase()==='true';
    const dryRun=String(env.DRY_RUN||'').toLowerCase()==='true',dailyCap=Number(env.MAX_DAILY_AD_SPEND_EUR||0);
    const performanceVerified=performance.length>0&&performance.every(item=>item.spend_verified===true&&
-     item.attributed_orders_verified===true&&item.net_margin_verified===true&&/^\d{1,30}$/.test(String(item.product_id||item.productId||'')));
+     item.attributed_orders_verified===true&&item.attribution_verified===true&&item.utm_term_product_id_matches===true&&
+     item.net_margin_verified===true&&item.roas_verified===true&&/^\d{1,30}$/.test(String(item.product_id||item.productId||'')));
    const paidGuardReady=paidEnabled&&!dryRun&&dailyCap>0&&dailyCap<=15&&testBudget>0&&
      performanceVerified&&paymentEvidence.attribution_verified===true&&
      typeof context.disableProductPromotion==='function'&&allStopLossDisabled;

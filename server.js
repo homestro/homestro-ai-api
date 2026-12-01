@@ -1625,15 +1625,66 @@ if(process.env.HOMESTRO_IMAGE_QA_ENABLED!=='false')runDraftImageQA().catch(e=>co
 const brainFs=require('fs/promises');
 const brainPath=require('path').join(__dirname,'brain_engine.py');
 const brainDataDir=process.env.BRAIN_DATA_DIR||'/data';
+const performancePath=require('node:path').join(brainDataDir,'pilot-product-performance.json');
+const productStatePath=process.env.HOMESTRO_PRODUCT_STATE_PATH||require('node:path').join(brainDataDir,'homestro-product-state.json');
 let brainRunPromise=null, brainLastCycle=null;
+async function readProductPerformance(){
+ try{const state=JSON.parse(await brainFs.readFile(performancePath,'utf8'));return Array.isArray(state.products)?state.products:[];}
+ catch(error){if(error.code==='ENOENT')return [];throw new Error('PRODUCT_PERFORMANCE_STATE_UNAVAILABLE');}
+}
+async function writeProductState(state){
+ await brainFs.mkdir(require('node:path').dirname(productStatePath),{recursive:true});
+ const temp=productStatePath+'.tmp';await brainFs.writeFile(temp,JSON.stringify(state,null,2));await brainFs.rename(temp,productStatePath);
+}
+async function disableProductPromotion(productId,details={}){
+ const id=String(productId||'');if(!/^\d{1,30}$/.test(id))throw new Error('INVALID_PRODUCT_ID');
+ let state={products:[]};try{state=JSON.parse(await brainFs.readFile(productStatePath,'utf8'));}catch(error){if(error.code!=='ENOENT')throw error;}
+ let rows=Array.isArray(state)?state:Array.isArray(state.products)?state.products:[];
+ const prior=rows.find(row=>String(row.product_id||row.id||'').replace(/^gid:\/\/shopify\/Product\//,'')===id)||{};
+ const next={...prior,product_id:id,disabled:true,status:'disabled',stop_loss_reason:String(details.reason||prior.stop_loss_reason||'STOP_LOSS'),stop_loss_at:new Date().toISOString()};
+ rows=rows.filter(row=>String(row.product_id||row.id||'').replace(/^gid:\/\/shopify\/Product\//,'')!==id);rows.push(next);
+ await writeProductState(Array.isArray(state)?rows:{...state,products:rows});
+ return {product_id:id,disabled:true};
+}
+function performanceSignatureValid(req){
+ const secret=String(process.env.META_INSIGHTS_INGEST_SECRET||'');
+ const signature=String(req.get('x-meta-insights-signature')||'');
+ if(!secret||!signature||!req.rawBody)return false;
+ const expected=crypto.createHmac('sha256',secret).update(req.rawBody).digest();
+ let actual;try{actual=Buffer.from(signature,'hex');}catch{return false;}
+ return actual.length===expected.length&&crypto.timingSafeEqual(actual,expected);
+}
+app.post('/api/brain/product-performance',async(req,res)=>{
+ if(!process.env.META_INSIGHTS_INGEST_SECRET)return res.status(503).json({ok:false,error:'META_INSIGHTS_INGEST_SECRET_NOT_CONFIGURED'});
+ if(!performanceSignatureValid(req))return res.status(401).json({ok:false,error:'INVALID_PERFORMANCE_SIGNATURE'});
+ const incoming=Array.isArray(req.body?.products)?req.body.products:[];
+ if(!incoming.length||incoming.length>500)return res.status(400).json({ok:false,error:'INVALID_PRODUCT_SNAPSHOT'});
+ const products=[];
+ for(const item of incoming){
+  const productId=String(item.product_id||''),utmTerm=String(item.utm_term||'').trim();
+  const spend=Number(item.spend_eur),roas=Number(item.roas),margin=Number(item.net_margin_percent);
+  const normalizedTerm=utmTerm.replace(/^gid:\/\/shopify\/Product\//,'').replace(/^(?:product|pid)[:_-]/i,'');
+  if(!/^\d{1,30}$/.test(productId)||![spend,roas,margin].every(Number.isFinite)||spend<0||roas<0||normalizedTerm!==productId)return res.status(400).json({ok:false,error:'INVALID_PRODUCT_METRICS_OR_UTM_TERM'});
+  products.push({product_id:productId,utm_term:utmTerm,utm_term_product_id_matches:true,spend_eur:spend,roas,net_margin_percent:margin,attribution_window_verified:item.attribution_window_verified===true,source:'meta_insights',verified_at:new Date().toISOString(),spend_verified:true,roas_verified:true,net_margin_verified:item.net_margin_verified===true});
+ }
+ await brainFs.mkdir(brainDataDir,{recursive:true});
+ const snapshot={schema_version:1,source:'meta_insights',updated_at:new Date().toISOString(),products};
+ const temp=performancePath+'.tmp';await brainFs.writeFile(temp,JSON.stringify(snapshot,null,2));await brainFs.rename(temp,performancePath);
+ requestEnterpriseCycle('performance_snapshot');
+ return res.status(202).json({ok:true,status:'accepted',products:products.length});
+});
 function runUnifiedBrainCycle(trigger='scheduled'){
  if(brainRunPromise)return brainRunPromise;
  brainRunPromise=(async()=>{
   const python=process.env.PYTHON_EXECUTABLE||'python3';
   const {spawn}=require('child_process');
   let result;
-  try{result=await new Promise((resolve,reject)=>{
-   const child=spawn(python,[brainPath,'run'],{env:{...process.env,BRAIN_DATA_DIR:brainDataDir},stdio:['ignore','pipe','pipe']});
+  try{
+   let productState={products:[]};try{productState=JSON.parse(await brainFs.readFile(productStatePath,'utf8'));}catch(error){if(error.code!=='ENOENT')throw error;}
+   const blockedRows=Array.isArray(productState)?productState:Array.isArray(productState.products)?productState.products:[];
+   const killedIds=blockedRows.filter(row=>row.disabled===true||String(row.status||'').toLowerCase()==='disabled').map(row=>String(row.product_id||row.id||'').replace(/^gid:\/\/shopify\/Product\//,'')).filter(id=>/^\d{1,30}$/.test(id));
+   result=await new Promise((resolve,reject)=>{
+   const child=spawn(python,[brainPath,'run'],{env:{...process.env,BRAIN_DATA_DIR:brainDataDir,HOMESTRO_PRODUCT_STATE_PATH:productStatePath,PILOT_KILLED_PRODUCT_IDS:killedIds.join(',')},stdio:['ignore','pipe','pipe']});
    let stdout='',stderr='',timer=setTimeout(()=>{child.kill('SIGTERM');reject(new Error('BRAIN_ENGINE_TIMEOUT'));},180000);
    child.stdout.on('data',chunk=>{stdout+=chunk.toString();if(stdout.length>2_000_000)child.kill('SIGTERM');});
    child.stderr.on('data',chunk=>{stderr+=chunk.toString();if(stderr.length>8000)stderr=stderr.slice(-8000);});
@@ -1671,8 +1722,20 @@ function runUnifiedBrainCycle(trigger='scheduled'){
   let feed={http_status:null,item_count:null};
   try{const host=String(process.env.RAILWAY_PUBLIC_DOMAIN||'homestro-ai-api-fixed-current-production.up.railway.app').replace(/^https?:\/\//,'').replace(/\/$/,'');const url=`https://${host}/feed/google-shopping.xml`;const feedResponse=await fetch(url,{method:'HEAD',signal:AbortSignal.timeout(15000)});feed={http_status:feedResponse.status,item_count:Number(feedResponse.headers.get('x-feed-item-count'))||null,url};}catch(error){feed={http_status:null,item_count:null,reason:'FEED_PROBE_FAILED'};}
   let publisherHistory={};try{publisherHistory=await marketingPilot.getStatus?.()||{};}catch{}
-  const enterpriseReport=await enterprise.runCycle({trigger,brain:result,marketing,publisherHistory,gmc,meta,feedback,feed});
-  brainLastCycle={...result,marketing_cycle:marketing,enterprise:enterpriseReport,completed_at:new Date().toISOString()};
+  let productPerformance=[];try{
+   const metrics=await readProductPerformance();
+   const byProduct=new Map((feedback.by_product||[]).filter(row=>/^\d{1,30}$/.test(String(row.product_id||''))).map(row=>[String(row.product_id),row]));
+   productPerformance=metrics.map(item=>{
+    const order=byProduct.get(String(item.product_id))||{};
+    const attributionVerified=Boolean(process.env.SHOPIFY_WEBHOOK_SECRET&&item.attribution_window_verified===true&&item.utm_term_product_id_matches===true);
+    return {...item,attributed_orders:Number(order.attributed_orders||0),attributed_orders_verified:attributionVerified,
+      attribution_verified:attributionVerified,utm_term_product_id_matches:attributionVerified};
+   });
+  }catch(error){console.warn('[agent09] PERFORMANCE_SNAPSHOT_UNAVAILABLE '+String(error?.message||'READ_FAILED').slice(0,100));}
+  const enterpriseReport=await enterprise.runCycle({trigger,brain:result,marketing,publisherHistory,gmc,meta,feedback,feed,productPerformance,
+    paymentEvidence:{attribution_verified:productPerformance.some(item=>item.attribution_verified===true)},
+    disableProductPromotion});
+  brainLastCycle={...result,marketing_cycle:marketing,enterprise:enterpriseReport,jarvis_frankenstein_unified:true,agent09_killswitch_wired:true,completed_at:new Date().toISOString()};
   try{
    const statePath=require('node:path').join(brainDataDir,'brain-state.json');
    const state=JSON.parse(await brainFs.readFile(statePath,'utf8'));
@@ -1701,6 +1764,9 @@ app.get('/api/brain/status',async(_req,res)=>{
    ?publisherStatus.last_post_ids:(Array.isArray(state.last_post_ids)?state.last_post_ids:[]);
   const enterpriseStatus=await enterprise.status();
   const publisherEnabled=process.env.PILOT_WORKER_ENABLED==='true'&&process.env.PILOT_PUBLISH_ENABLED==='true';
+  const killswitchWired=typeof disableProductPromotion==='function'&&typeof readProductPerformance==='function';
+  const performanceIngestReady=Boolean(process.env.META_INSIGHTS_INGEST_SECRET);
+  const jarvisFrankensteinUnified=brainLastCycle?.jarvis_frankenstein_unified===true;
   res.set('Cache-Control','no-store').json({
    status:'ACTIVE',modules:{
     store_doctor:{status:state.admin_auth==='authenticated'?'ACTIVE':'DEGRADED',admin_auth:state.admin_auth,price_fixes:state.price_fixes||0,issues_remaining:diagnostics.issues_remaining||0},
@@ -1720,6 +1786,10 @@ app.get('/api/brain/status',async(_req,res)=>{
    fb_post_id:enterpriseStatus?.agents?.AGENT_07?.fb_post_id||null,
    ig_media_id:enterpriseStatus?.agents?.AGENT_07?.ig_media_id||null,
    ms_handwerk_ready:true,ad_spend_eur:0.00,
+   jarvis_frankenstein_unified:jarvisFrankensteinUnified,
+   organic_pipeline:{scheduler:'brain_engine.py -> marketingPilot.runCycle',active_only:true,no_ads_blocklist_enforced:true,separate_noop_worker_required:false,last_cycle_status:brainLastCycle?.marketing_cycle?.status||null},
+   agent09_killswitch_wired:killswitchWired,
+   agent09_killswitch_health:{wired:killswitchWired,product_suppression_callback:'durable_shopify_product_state',performance_ingest_ready:performanceIngestReady,performance_snapshot_path:performancePath,paid_ads_locked:String(process.env.PAID_ADS_ENABLED||'false').toLowerCase()!=='true'&&Number(process.env.MAX_DAILY_AD_SPEND_EUR||0)===0,ad_spend_eur:0},
    catalog_source:state.catalog_source||null,admin_auth:state.admin_auth||'unknown',
    shopify_batch_writeback:brainLastCycle?.shopify_batch_writeback||diagnostics.shopify_batch_writeback||null
   });

@@ -268,7 +268,9 @@ def is_marketing_blocked(product):
     tags = {str(tag).strip().casefold() for tag in (product.get("tags") or [])}
     status = str(product.get("status") or "").upper()
     title = str(product.get("title") or "")
-    if (status and status != "ACTIVE") or product_id_number(product) == "16104461336958" or \
+    killed_ids = {value.strip() for value in os.getenv("PILOT_KILLED_PRODUCT_IDS", "").split(",") if value.strip().isdigit()}
+    product_id = product_id_number(product)
+    if (status and status != "ACTIVE") or product_id in killed_ids or product_id == "16104461336958" or \
        bool(tags & {"no-ads","banned","skip-marketing","homestro-ai-rejected"}) or \
        re.search(r"badebürste|hundebürste|katzenbürste|fellbürste|grooming\s+brush", title, re.I):
         return True
