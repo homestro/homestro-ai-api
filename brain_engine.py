@@ -527,6 +527,21 @@ def select_product(products, state, hooks, pricing_config=None, image_results=No
         except (ValueError, TypeError):
             pass
     blocked = {str(x.get("product_id")) for x in recent}
+    published_blocked = set()
+    try:
+        publish_cooldown = max(0, min(720, int(os.getenv("PILOT_PRODUCT_PUBLISH_COOLDOWN_HOURS", "72"))))
+    except (ValueError, TypeError):
+        publish_cooldown = 72
+    try:
+        external_publishes = json.loads(os.getenv("PILOT_RECENT_PUBLISHED_PRODUCT_IDS", "[]"))
+        published_cutoff = datetime.now(timezone.utc) - timedelta(hours=publish_cooldown)
+        for row in external_publishes if isinstance(external_publishes, list) else []:
+            product_id = str(row.get("product_id") or "")
+            stamp = datetime.fromisoformat(str(row.get("published_at") or "").replace("Z", "+00:00"))
+            if product_id and stamp.tzinfo and stamp >= published_cutoff:
+                published_blocked.add(product_id)
+    except (ValueError, TypeError, json.JSONDecodeError):
+        published_blocked = set()
     last_four = {str(x.get("product_id")) for x in history[-4:]}
     ranked = []
     for product in products:
@@ -540,9 +555,11 @@ def select_product(products, state, hooks, pricing_config=None, image_results=No
             ranked.append((margin, product))
     ranked.sort(key=lambda row: (-row[0], str(row[1].get("id") or "")))
     fresh = [(margin, product) for margin, product in ranked
-             if str(product.get("id")) not in blocked and str(product.get("id")) not in last_four]
+             if str(product.get("id")) not in blocked and str(product.get("id")) not in last_four
+             and str(product.get("id")) not in published_blocked]
     candidates = fresh or [(margin, product) for margin, product in ranked
-                           if str(product.get("id")) not in last_four]
+                           if str(product.get("id")) not in last_four
+                           and str(product.get("id")) not in published_blocked]
     if not candidates:
         return None, None, None
     candidate = candidates[0][1]
@@ -571,6 +588,22 @@ def product_video_hooks(product):
         (r"zahn.?bürste|zahnpflege.*hund|fingerzahnbürste", ["Die Zahnpflege beim Haustier ist schwierig?","Möchtest du die Zahnpflege vereinfachen?","Sanfte Zahnpflege für Hund und Katze?"])
     ]
     for pattern, hooks in cases:
+        if re.search(pattern, evidence, re.I):
+            try: seed = int(product_id_number(product) or "0")
+            except ValueError: seed = 0
+            return [hooks[(seed + n) % len(hooks)] for n in range(len(hooks))]
+    category_cases = [
+        (r"übersetzer|kopfhörer|earbud|bluetooth|elektronik|technik", ["Im Gespräch fehlt dir manchmal das passende Wort?", "Musik und Anrufe – wo bleibt dein Komfort unterwegs?", "Suchst du Technik, die im Alltag schnell griffbereit ist?"]),
+        (r"küche|kochen|backen|schneid|aufbewahrung|haushalt", ["Beim Kochen fehlt dir oft eine freie Hand?", "Kleine Küchenhelfer – aber wohin damit?", "Suchst du mehr Ordnung bei der täglichen Küchenarbeit?"]),
+        (r"reise|koffer|gepäck|rucksack|tasche|auto|fahrzeug", ["Unterwegs fehlt dir schnell der Überblick?", "Wohin mit den wichtigen Dingen auf deiner Reise?", "Im Auto soll alles seinen festen Platz haben?"]),
+        (r"wohnen|möbel|deko|licht|lampe|nachtlicht", ["Ein dunkler Platz stört dich im Alltag?", "Suchst du eine praktische Ergänzung für dein Zuhause?", "Mehr Ordnung oder Licht – was fehlt dir gerade?"]),
+        (r"garten|terrasse|pflanze|bewässer", ["Deine Pflanzen brauchen regelmäßig Aufmerksamkeit?", "Im Garten zählt jede praktische Handbewegung?", "Möchtest du die Arbeit draußen einfacher organisieren?"]),
+        (r"fitness|massage|haltung|faszien|sport|yoga", ["Nach langem Sitzen sehnst du dich nach Bewegung?", "Suchst du eine einfache Ergänzung für dein Training?", "Dein Alltag lässt wenig Platz für Bewegung?"]),
+        (r"beauty|pflege|haare|haut|kosmetik|bürste", ["Deine Pflegeroutine soll morgens einfacher starten?", "Suchst du Ordnung für deine tägliche Pflege?", "Wenig Zeit für die tägliche Beauty-Routine?"]),
+        (r"baby|kind|spielzeug|spiel", ["Die Kleinen brauchen eine neue Beschäftigungsidee?", "Suchst du etwas für gemeinsame Spielmomente?", "Ein Regentag und die Kinder langweilen sich?"]),
+        (r"alltag|haushalt|reiniger|reinigung|organizer|halter", ["Ein kleiner Handgriff kostet dich jeden Tag Zeit?", "Suchst du eine praktische Hilfe für zuhause?", "Diese Alltagssituation kennst du bestimmt – oder?"])
+    ]
+    for pattern, hooks in category_cases:
         if re.search(pattern, evidence, re.I):
             try: seed = int(product_id_number(product) or "0")
             except ValueError: seed = 0
@@ -752,6 +785,13 @@ def run():
         prior.update({"last_selected_product":candidate.get("title"),
             "last_selected_product_id":product_id,"last_hook":hook,"last_caption":caption,
             "last_prepared_at":event["at"],"rotation_history":rotation[-500:]})
+    product_economics = []
+    for product in safe_products:
+        product_id = product_id_number(product)
+        margin = verified_product_net_margin_percent(product, pricing_config)
+        if product_id and margin is not None:
+            product_economics.append({"product_id":product_id,"net_margin_percent":round(margin,4),
+                "net_margin_verified":True,"active":str(product.get("status") or "").upper()=="ACTIVE"})
     ms = update_ms_campaigns()
     prior.update({"status":"ACTIVE","last_run_at":now_iso(),"products_synced":len(products),"eligible_marketing_products":len(safe_products),
         "diagnostics_issues_found":len(issues_after),"price_fixes":fixed,"obsolete_tags_removed":cleaned,"products_cleaned_count":products_cleaned,"product_types_filled":types_filled,"handles_cleaned":handles_cleaned,
@@ -768,7 +808,7 @@ def run():
         "issues_fixed_this_run":max(0,len(issues_before)-len(issues_after)),"admin_auth":admin_status,
         "catalog_source":source,"selected_product":candidate.get("title") if candidate else None,
         "selected_product_id":candidate.get("id") if candidate else None,
-        "hook":hook,"caption":caption,"ms_handwerk_ready":bool(ms),"ad_spend_eur":0.0}
+        "product_economics":product_economics,"hook":hook,"caption":caption,"ms_handwerk_ready":bool(ms),"ad_spend_eur":0.0}
 
 def main():
     command = sys.argv[1] if len(sys.argv)>1 else "run"

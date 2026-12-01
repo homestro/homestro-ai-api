@@ -58,9 +58,11 @@ state.latest=report;state.updated_at=new Date().toISOString();
     const spend=Number(item.test_spend_eur??item.spend_eur??0),orders=Number(item.attributed_orders??item.orders??0);
     const margin=Number(item.net_margin_percent),marginVerified=item.net_margin_verified===true;
     const roas=Number(item.roas),targetRoas=Number(env.PILOT_TARGET_ROAS||1);
+    const roasDecisionSpend=Number(env.PILOT_ROAS_MIN_SPEND_EUR||testBudget);
+    const attributionReady=item.attribution_verified===true&&item.utm_term_product_id_matches===true&&item.attributed_orders_verified===true;
     const reason=marginVerified&&Number.isFinite(margin)&&margin<minNetMargin?'NET_MARGIN_BELOW_20_PERCENT':
-      item.roas_verified===true&&Number.isFinite(roas)&&Number.isFinite(targetRoas)&&targetRoas>0&&roas<targetRoas?'TARGET_ROAS_BELOW_MIN':
-      item.spend_verified===true&&item.attributed_orders_verified===true&&item.attribution_verified===true&&item.utm_term_product_id_matches===true&&testBudget>0&&Number.isFinite(spend)&&spend>=testBudget&&orders===0?'TEST_BUDGET_EXHAUSTED_NO_ORDER':null;
+      item.roas_verified===true&&item.spend_verified===true&&attributionReady&&roasDecisionSpend>0&&Number.isFinite(spend)&&spend>=roasDecisionSpend&&Number.isFinite(roas)&&Number.isFinite(targetRoas)&&targetRoas>0&&roas<targetRoas?'TARGET_ROAS_BELOW_MIN':
+      item.spend_verified===true&&attributionReady&&testBudget>0&&Number.isFinite(spend)&&spend>=testBudget&&orders===0?'TEST_BUDGET_EXHAUSTED_NO_ORDER':null;
     if(reason&&!stopLossMap.has(productId)){
      const latch={product_id:productId,latched:true,reason,test_spend_eur:spend,attributed_orders:orders,
       net_margin_percent:marginVerified&&Number.isFinite(margin)?margin:null,latched_at:new Date().toISOString(),promotion_disabled:false};
@@ -151,11 +153,13 @@ state.latest=report;state.updated_at=new Date().toISOString();
       tiktok_youtube:'metadata_only_no_unconfigured_publisher'};
    });
    await runAgent('AGENT_08','Conversion_And_Cart_Recovery_Agent',async()=>{
-    const feedback=context.feedback||{};const signatureConfigured=Boolean(String(env.SHOPIFY_WEBHOOK_SECRET||''));
-    const shopConfigured=Boolean(String(env.SHOPIFY_STORE_DOMAIN||''));const listenerReady=signatureConfigured&&shopConfigured;
+    const feedback=context.feedback||{},webhook=context.webhookReadiness||{};
+    const signatureConfigured=Boolean(String(env.SHOPIFY_WEBHOOK_SECRET||''));
+    const shopConfigured=Boolean(String(env.SHOPIFY_STORE_DOMAIN||''));
+    const listenerReady=signatureConfigured&&shopConfigured&&webhook.status==='ready';
     return {status:listenerReady?'listening_ready':'blocked',endpoint_active:true,signature_verification_configured:signatureConfigured,shop_domain_configured:shopConfigured,
-      subscriptions_registered:String(env.SHOPIFY_WEBHOOKS_REGISTERED||'').toLowerCase()==='true',
-      reason:!signatureConfigured?'SHOPIFY_WEBHOOK_SECRET_MISSING':!shopConfigured?'SHOPIFY_STORE_DOMAIN_MISSING':null,
+      subscriptions_registered:webhook.status==='ready',webhook_topics:webhook.topics||[],webhook_url:webhook.endpoint||null,
+      attribution_window_verified:webhook.attribution_window_verified===true,reason:webhook.reason||(!signatureConfigured?'SHOPIFY_WEBHOOK_SECRET_MISSING':!shopConfigured?'SHOPIFY_STORE_DOMAIN_MISSING':'SHOPIFY_WEBHOOK_SUBSCRIPTIONS_NOT_VERIFIED'),
       order_count:Number(feedback.orders||0),revenue_cents:Number(feedback.revenue_cents||0),funnel_events:Number(feedback.funnel_events||0),ledger_path:'/data/company-ledger.json'};
    });
    await runAgent('AGENT_09','ROAS_And_Budget_Allocator',async()=>({status:locked?'zero_spend_locked':paidGuardReady?'guarded_ready':'blocked_stop_loss_not_enforceable',
@@ -163,6 +167,8 @@ state.latest=report;state.updated_at=new Date().toISOString();
       max_daily_ad_spend_eur:Math.min(Number.isFinite(dailyCap)?dailyCap:0,15),product_test_budget_eur:testBudget,
       min_net_margin_percent:minNetMargin,stop_loss_triggered_products:allStopLossProducts.map(x=>x.product_id),
       promotion_disable_confirmed:allStopLossDisabled,attribution_verified:paymentEvidence.attribution_verified===true,
+      performance_source:context.performanceSource||null,performance_products:performance.length,
+      verified_performance_products:performance.filter(item=>item.spend_verified&&item.attributed_orders_verified&&item.net_margin_verified&&item.roas_verified).length,
       winner_products:[],demotions:allStopLossProducts.length,
       reason:locked?'PAID_ADS_LOCKED_ZERO_SPEND':paidGuardReady?'VERIFIED_ATTRIBUTION_AND_STOP_LOSS_READY':
         'Require product-level spend/order/margin evidence, signed order attribution, per-product test budget, and a working promotion-disable callback'}));
