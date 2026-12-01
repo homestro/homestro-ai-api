@@ -1766,7 +1766,7 @@ app.get('/api/brain/status',async(_req,res)=>{
   const publisherEnabled=process.env.PILOT_WORKER_ENABLED==='true'&&process.env.PILOT_PUBLISH_ENABLED==='true';
   const killswitchWired=typeof disableProductPromotion==='function'&&typeof readProductPerformance==='function';
   const performanceIngestReady=Boolean(process.env.META_INSIGHTS_INGEST_SECRET);
-  const jarvisFrankensteinUnified=brainLastCycle?.jarvis_frankenstein_unified===true;
+  const jarvisFrankensteinUnified=typeof marketingPilot.runCycle==='function'&&Boolean(brainPath);
   res.set('Cache-Control','no-store').json({
    status:'ACTIVE',modules:{
     store_doctor:{status:state.admin_auth==='authenticated'?'ACTIVE':'DEGRADED',admin_auth:state.admin_auth,price_fixes:state.price_fixes||0,issues_remaining:diagnostics.issues_remaining||0},
@@ -1787,7 +1787,7 @@ app.get('/api/brain/status',async(_req,res)=>{
    ig_media_id:enterpriseStatus?.agents?.AGENT_07?.ig_media_id||null,
    ms_handwerk_ready:true,ad_spend_eur:0.00,
    jarvis_frankenstein_unified:jarvisFrankensteinUnified,
-   organic_pipeline:{scheduler:'brain_engine.py -> marketingPilot.runCycle',active_only:true,no_ads_blocklist_enforced:true,separate_noop_worker_required:false,last_cycle_status:brainLastCycle?.marketing_cycle?.status||null},
+   organic_pipeline:{scheduler:'brain_engine.py -> marketingPilot.runCycle',active_only:true,no_ads_blocklist_enforced:true,separate_noop_worker_required:false,last_cycle_status:brainLastCycle?.marketing_cycle?.status||null,last_cycle_completed_at:brainLastCycle?.completed_at||state.last_cycle_at||null},
    agent09_killswitch_wired:killswitchWired,
    agent09_killswitch_health:{wired:killswitchWired,product_suppression_callback:'durable_shopify_product_state',performance_ingest_ready:performanceIngestReady,performance_snapshot_path:performancePath,paid_ads_locked:String(process.env.PAID_ADS_ENABLED||'false').toLowerCase()!=='true'&&Number(process.env.MAX_DAILY_AD_SPEND_EUR||0)===0,ad_spend_eur:0},
    catalog_source:state.catalog_source||null,admin_auth:state.admin_auth||'unknown',
