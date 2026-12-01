@@ -1690,7 +1690,7 @@ async function collectMetaProductPerformance({brain={},feedback={},webhookReadin
  try{
   const path='act_'+account+'/insights';
   const [insights,ads]=await Promise.all([
-   graphPages(path,{level:'ad',breakdowns:'product_id',fields:'ad_id,ad_name,product_id,spend,impressions,clicks,date_start,date_stop',date_preset:'last_7d',limit:100}),
+   graphPages(path,{level:'ad',breakdowns:'product_id',fields:'ad_id,ad_name,spend,impressions,clicks,date_start,date_stop',date_preset:'last_7d',limit:100}),
    graphPages('act_'+account+'/ads',{fields:'id,creative{id,url_tags}',limit:100})
   ]);
   const adTags=new Map(ads.map(ad=>[String(ad.id),String(ad.creative?.url_tags||'')]));
