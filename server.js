@@ -1644,7 +1644,16 @@ async function disableProductPromotion(productId,details={}){
  const next={...prior,product_id:id,disabled:true,status:'disabled',stop_loss_reason:String(details.reason||prior.stop_loss_reason||'STOP_LOSS'),stop_loss_at:new Date().toISOString()};
  rows=rows.filter(row=>String(row.product_id||row.id||'').replace(/^gid:\/\/shopify\/Product\//,'')!==id);rows.push(next);
  await writeProductState(Array.isArray(state)?rows:{...state,products:rows});
- return {product_id:id,disabled:true};
+ const metric=(await readProductPerformance()).find(item=>String(item.product_id)===id)||{};
+ const adId=String(metric.ad_id||'');
+ if(!/^\d{4,30}$/.test(adId))throw new Error('META_AD_ID_MISSING_FOR_PRODUCT');
+ const token=String(process.env.META_ACCESS_TOKEN||'').trim();
+ if(!token)throw new Error('META_ACCESS_TOKEN_MISSING_FOR_PRODUCT_PAUSE');
+ const version=String(process.env.META_API_VERSION||'v23.0').replace(/^v?/,'v');
+ const pauseResponse=await fetch('https://graph.facebook.com/'+version+'/'+adId,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({status:'PAUSED',access_token:token}),signal:AbortSignal.timeout(15000)});
+ let pauseBody={};try{pauseBody=await pauseResponse.json();}catch{}
+ if(!pauseResponse.ok||pauseBody.error)throw new Error('META_PRODUCT_AD_PAUSE_FAILED_HTTP_'+pauseResponse.status);
+ return {product_id:id,disabled:true,meta_ad_id:adId,meta_ads_paused:true};
 }
 function performanceSignatureValid(req){
  const secret=String(process.env.META_INSIGHTS_INGEST_SECRET||'');
@@ -1661,11 +1670,11 @@ app.post('/api/brain/product-performance',async(req,res)=>{
  if(!incoming.length||incoming.length>500)return res.status(400).json({ok:false,error:'INVALID_PRODUCT_SNAPSHOT'});
  const products=[];
  for(const item of incoming){
-  const productId=String(item.product_id||''),utmTerm=String(item.utm_term||'').trim();
+  const productId=String(item.product_id||''),utmTerm=String(item.utm_term||'').trim(),adId=String(item.ad_id||'');
   const spend=Number(item.spend_eur),roas=Number(item.roas),margin=Number(item.net_margin_percent);
   const normalizedTerm=utmTerm.replace(/^gid:\/\/shopify\/Product\//,'').replace(/^(?:product|pid)[:_-]/i,'');
-  if(!/^\d{1,30}$/.test(productId)||![spend,roas,margin].every(Number.isFinite)||spend<0||roas<0||normalizedTerm!==productId)return res.status(400).json({ok:false,error:'INVALID_PRODUCT_METRICS_OR_UTM_TERM'});
-  products.push({product_id:productId,utm_term:utmTerm,utm_term_product_id_matches:true,spend_eur:spend,roas,net_margin_percent:margin,attribution_window_verified:item.attribution_window_verified===true,source:'meta_insights',verified_at:new Date().toISOString(),spend_verified:true,roas_verified:true,net_margin_verified:item.net_margin_verified===true});
+  if(!/^\d{1,30}$/.test(productId)||!/^\d{4,30}$/.test(adId)||![spend,roas,margin].every(Number.isFinite)||spend<0||roas<0||normalizedTerm!==productId)return res.status(400).json({ok:false,error:'INVALID_PRODUCT_METRICS_OR_UTM_TERM_OR_AD_ID'});
+  products.push({product_id:productId,ad_id:adId,utm_term:utmTerm,utm_term_product_id_matches:true,spend_eur:spend,roas,net_margin_percent:margin,attribution_window_verified:item.attribution_window_verified===true,source:'meta_insights',verified_at:new Date().toISOString(),spend_verified:true,roas_verified:true,net_margin_verified:item.net_margin_verified===true});
  }
  await brainFs.mkdir(brainDataDir,{recursive:true});
  const snapshot={schema_version:1,source:'meta_insights',updated_at:new Date().toISOString(),products};
@@ -1789,7 +1798,7 @@ app.get('/api/brain/status',async(_req,res)=>{
    jarvis_frankenstein_unified:jarvisFrankensteinUnified,
    organic_pipeline:{scheduler:'brain_engine.py -> marketingPilot.runCycle',active_only:true,no_ads_blocklist_enforced:true,separate_noop_worker_required:false,last_cycle_status:brainLastCycle?.marketing_cycle?.status||null,last_cycle_completed_at:brainLastCycle?.completed_at||state.last_cycle_at||null},
    agent09_killswitch_wired:killswitchWired,
-   agent09_killswitch_health:{wired:killswitchWired,product_suppression_callback:'durable_shopify_product_state',performance_ingest_ready:performanceIngestReady,performance_snapshot_path:performancePath,paid_ads_locked:String(process.env.PAID_ADS_ENABLED||'false').toLowerCase()!=='true'&&Number(process.env.MAX_DAILY_AD_SPEND_EUR||0)===0,ad_spend_eur:0},
+   agent09_killswitch_health:{wired:killswitchWired,product_suppression_callback:'durable_shopify_product_state_and_meta_ad_pause',performance_ingest_ready:performanceIngestReady,meta_ad_pause_ready:Boolean(process.env.META_ACCESS_TOKEN),performance_snapshot_path:performancePath,paid_ads_locked:String(process.env.PAID_ADS_ENABLED||'false').toLowerCase()!=='true'&&Number(process.env.MAX_DAILY_AD_SPEND_EUR||0)===0,ad_spend_eur:0},
    catalog_source:state.catalog_source||null,admin_auth:state.admin_auth||'unknown',
    shopify_batch_writeback:brainLastCycle?.shopify_batch_writeback||diagnostics.shopify_batch_writeback||null
   });
