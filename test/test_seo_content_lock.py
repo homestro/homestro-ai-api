@@ -41,8 +41,8 @@ class SEOContentLockTests(unittest.TestCase):
     def test_explicit_refresh_approval_is_consumed_and_lock_reapplied(self):
         product = {
             "id": "gid://shopify/Product/124",
-            "title": "Alter Titel",
-            "descriptionHtml": "<p>Alter Text.</p>",
+            "title": "Alter™ Titel",
+            "descriptionHtml": "<p>Erster geprüfter Satz mit ausreichend Inhalt.</p><p>Zweiter geprüfter Satz mit weiteren Informationen.</p><p>Dritter geprüfter Satz mit konkreten Details.</p>",
             "productType": "Elektronik & Technik",
             "tags": ["seo-refresh-approved"],
             "variants": {"nodes": []},
