@@ -61,7 +61,7 @@ class SEOContentLockTests(unittest.TestCase):
         ):
             brain_engine.fix_product(
                 product, "test-token", "homestro.myshopify.com",
-                pricing_config=brain_engine.enterprise_pricing_config(),
+                pricing_config={"DE_SHIPPING_COST_UNDER_50_EUR": 6.99, "DE_FREE_SHIPPING_THRESHOLD_EUR": 50.0, "PAYMENT_FEE_PERCENT": 2.9, "PAYMENT_FEE_FIXED_EUR": 0.30, "MIN_NET_MARGIN_PERCENT": 20.0},
             )
 
         self.assertTrue(any("title" in row or "body_html" in row for row in writes))
