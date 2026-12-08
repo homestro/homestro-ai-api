@@ -428,7 +428,14 @@ def fix_product(product, token, domain, new_handle=None, pricing_config=None):
     if "homestro-ai-processed" not in {t.casefold() for t in clean}: clean.append("homestro-ai-processed")
     title = str(product.get("title") or "")
     existing_description = str(product.get("descriptionHtml") or "")
-    product_tags = {str(tag).strip().casefold().replace("_", "-") for tag in (product.get("tags") or [])}
+    product_tags = {str(tag).strip().casefold().replace("_", "-") for tag in tags}
+    has_existing_copy = bool(title.strip() or existing_description.strip())
+    if has_existing_copy and "seo-refresh-approved" not in product_tags and not (product_tags & {"homestro-content-locked", "seo-optimized", "manual-override", "manual-override-seo"}):
+        clean.append("homestro-content-locked")
+    if "seo-refresh-approved" in product_tags:
+        clean = [tag for tag in clean if tag.strip().casefold() != "seo-refresh-approved"]
+        if "homestro-content-locked" not in {tag.strip().casefold() for tag in clean}:
+            clean.append("homestro-content-locked")
     # Preserve merchant/manual SEO and any already populated storefront copy.
     # A content refresh requires an explicit, reviewed seo-refresh-approved tag.
     content_locked = bool(product_tags & {"homestro-content-locked", "seo-optimized", "manual-override", "manual-override-seo"})
