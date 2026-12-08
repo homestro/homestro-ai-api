@@ -427,14 +427,31 @@ def fix_product(product, token, domain, new_handle=None, pricing_config=None):
     clean = [t for t in tags if t not in {"⚠️-chybi-foto","⚠️-nizka-cena"}]
     if "homestro-ai-processed" not in {t.casefold() for t in clean}: clean.append("homestro-ai-processed")
     title = str(product.get("title") or "")
-    new_title = clean_retail_title(title)
+    existing_description = str(product.get("descriptionHtml") or "")
+    product_tags = {str(tag).strip().casefold().replace("_", "-") for tag in (product.get("tags") or [])}
+    # Preserve merchant/manual SEO and any already populated storefront copy.
+    # A content refresh requires an explicit, reviewed seo-refresh-approved tag.
+    content_locked = bool(product_tags & {"homestro-content-locked", "seo-optimized", "manual-override", "manual-override-seo"})
+    refresh_approved = "seo-refresh-approved" in product_tags
+    preserve_title = bool(title.strip()) and not refresh_approved
+    preserve_description = bool(existing_description.strip()) and not refresh_approved
+    new_title = title if preserve_title else clean_retail_title(title)
     product_type = str(product.get("productType") or "").strip()
     new_type = infer_product_type(product) if not product_type or re.search(r"[>/|]", product_type) else product_type
-    description_html = structured_german_description(product, new_title)
+    description_html = existing_description if preserve_description else structured_german_description(product, new_title)
     metadata = {}
     if new_title and new_title != title: metadata["title"] = new_title
-    if description_html and description_html != str(product.get("descriptionHtml") or ""):
+    if description_html and description_html != existing_description:
         metadata["body_html"] = description_html
+    # Persist a lock once existing content is observed. Never infer that its quality
+    # is perfect; the lock means only that automation may not overwrite it.
+    if not refresh_approved and (title.strip() or existing_description.strip()) and not content_locked:
+        product_tags.add("homestro-content-locked")
+        metadata["tags"] = ", ".join(sorted(product_tags))
+    if refresh_approved:
+        product_tags.discard("seo-refresh-approved")
+        product_tags.add("homestro-content-locked")
+        metadata["tags"] = ", ".join(sorted(product_tags))
     changed_type = new_type != product_type
     if changed_type:
         metadata["product_type"] = new_type
