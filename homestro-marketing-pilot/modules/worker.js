@@ -102,7 +102,7 @@ export class Worker {
         }
         await autoApproveVerifiedDrafts({client,store:this.store,freshSnapshot:this.freshSnapshot,cfg:this.cfg});
         const job=(postId
-          ? await client.query("SELECT * FROM marketing_posts WHERE status='approved' AND id=$1 AND ($2::boolean OR NOT EXISTS (SELECT 1 FROM marketing_publication_schedule plan WHERE plan.queue='marketing_posts' AND plan.post_id=marketing_posts.id AND plan.scheduled_for>now()))",[postId,startupOverride])
+          ? await client.query("SELECT * FROM marketing_posts WHERE status='approved' AND id=$1 AND COALESCE(payload->>'importedMedia','false')<>'true' AND COALESCE(payload->>'format','') IN ('image','carousel') AND COALESCE(payload->>'videoURL','')='' AND ($2::boolean OR NOT EXISTS (SELECT 1 FROM marketing_publication_schedule plan WHERE plan.queue='marketing_posts' AND plan.post_id=marketing_posts.id AND plan.scheduled_for>now()))",[postId,startupOverride])
           : this.cfg.autonomyEnabled
             ? await client.query(`SELECT s.* FROM marketing_posts s WHERE s.status='approved'
               AND ($4::boolean OR NOT EXISTS (SELECT 1 FROM marketing_publication_schedule plan WHERE plan.queue='marketing_posts' AND plan.post_id=s.id AND plan.scheduled_for>now()))
