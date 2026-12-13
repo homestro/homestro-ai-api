@@ -192,10 +192,10 @@ async function deleteKnownIncorrectPost({channel,id}, {fetchImpl=global.fetch,ge
 async function publishOrganicImageDraft(draft,{fetchImpl=global.fetch,env=process.env,getCredentials,onCredentialError}={}) {
   const credentials=getCredentials?await getCredentials():{token:String(env.META_PAGE_ACCESS_TOKEN||'').trim(),pageId:String(env.META_PAGE_ID||'').trim(),instagramId:String(env.META_INSTAGRAM_ACCOUNT_ID||'').trim()};
   const {token,pageId,instagramId}=credentials;
-  if(!token||!/^\\d+$/.test(String(pageId))||!/^\\d+$/.test(String(instagramId)))throw new Error('META_IMAGE_PUBLISHING_CONFIGURATION_INCOMPLETE');
+  if(!token||!/^\d+$/.test(String(pageId))||!/^\d+$/.test(String(instagramId)))throw new Error('META_IMAGE_PUBLISHING_CONFIGURATION_INCOMPLETE');
   const assetUrl=new URL(String(draft.assetUrl||''));
   const expectedOrigin=new URL(String(env.JARVIS_PUBLIC_ORIGIN||'https://homestro-ai-api-fixed-current-production.up.railway.app'));
-  if(assetUrl.protocol!=='https:'||assetUrl.origin!==expectedOrigin.origin||!/^\\/banner-assets\\/[a-f0-9]{32}\\.png$/.test(assetUrl.pathname)||assetUrl.search||assetUrl.hash)throw new Error('UNTRUSTED_BANNER_ASSET_URL');
+  if(assetUrl.protocol!=='https:'||assetUrl.origin!==expectedOrigin.origin||!/^\/banner-assets\/[a-f0-9]{32}\.png$/.test(assetUrl.pathname)||assetUrl.search||assetUrl.hash)throw new Error('UNTRUSTED_BANNER_ASSET_URL');
   const caption=String(draft.caption||'').slice(0,2000);
   async function post(path,params){
     const body=new URLSearchParams({...params,...(credentials.appsecretProof?{appsecret_proof:credentials.appsecretProof}:{})});
