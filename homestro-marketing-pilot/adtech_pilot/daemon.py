@@ -528,7 +528,6 @@ class PilotDaemon:
         ranked_candidates, selection = await asyncio.to_thread(read_cost_candidates, payment_store, candidates)
         from .content_engine import content_batch
         from .marketing_director import MarketingDirector
-        from .media_registry import MediaRegistry
         from .organic_bridge import (
             read_catalog_brain,
             read_operations,
@@ -587,18 +586,24 @@ class PilotDaemon:
                                 "search_channels": search_channels, "cognitive": cognitive, "sales_goals": sales_goals})
         await self.audit.record("marketing_director", strategy)
         logger.info("marketing_director %s", json.dumps(strategy, separators=(",", ":")))
-        try:
-            async with asyncio.timeout(90):
-                media_imports = await MediaRegistry(self.audit).seed_existing(candidates, limit=11)
-        except TimeoutError:
-            media_imports = {"status": "partial", "reason": "MEDIA_IMPORT_CYCLE_TIMEOUT", "publication_confirmed": False}
-        from .publisher_handoff import PublisherHandoff
-
-        try:
-            async with asyncio.timeout(90):
-                handoff = await PublisherHandoff(self.audit).cycle()
-        except TimeoutError:
-            handoff = {"status": "partial", "reason": "PUBLISHER_HANDOFF_CYCLE_TIMEOUT", "publication_confirmed": False}
+        # Owner instruction: ignore the legacy Higgsfield/imported-media queue.
+        # The organic publishing strategy is now Shopify product photos only.
+        # Do not scan, map, import, or hand off any existing generated media.
+        media_imports = {
+            "status": "ignored_by_owner",
+            "reason": "PHOTO_ONLY_PUBLISHING_STRATEGY",
+            "existing_media_scanned": False,
+            "mapping_attempted": False,
+            "items_queued": 0,
+            "publication_confirmed": False,
+        }
+        handoff = {
+            "status": "disabled",
+            "reason": "PHOTO_ONLY_PUBLISHING_STRATEGY",
+            "existing_media_scanned": False,
+            "mapping_attempted": False,
+            "publication_confirmed": False,
+        }
         await self.audit.record("publisher_media_handoff", handoff)
         logger.info("publisher_media_handoff %s", json.dumps(handoff, separators=(",", ":")))
         await self.audit.record("existing_media_import", media_imports)
