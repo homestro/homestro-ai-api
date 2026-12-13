@@ -85,7 +85,7 @@ test('imported approval binds exact visual SHA and revision; TikTok keeps its in
  assert.throws(()=>validateImportedReview(j,{reviewer:'owner'}),{code:'IMPORTED_VISUAL_REVIEW_REQUIRED'});
  const body={reviewer:'owner',expectedRevision:'payload-r',assetSha256:meta.sha256,content_preview_confirmed:true};
  assert.throws(()=>approvePayload(j,body,product.revision),{code:'TIKTOK_PREVIEW_CONSENT_REQUIRED'});
- body.tiktokSettings={content_preview_confirmed:true,express_consent_given:true,privacy_level:'PUBLIC_TO_EVERYONE',allow_comment:false};
+ body.tiktokSettings={content_preview_confirmed:true,express_consent_given:true,privacy_level:'PUBLIC_TO_EVERYONE',allow_comment:false,allow_duet:false,allow_stitch:false};
  assert.equal(approvePayload(j,body,product.revision).payload.requiresVisualReview,false);
 });
 test('automatic native approvals explicitly exclude imported media',async()=>{
