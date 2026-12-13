@@ -67,6 +67,36 @@ function msHandwerkAdDraft(topic) {
   ].join('\\n');
 }
 
+const KLEINANZEIGEN_CYCLE_MS=14*24*60*60*1000;
+function kleinanzeigenDrafts(cycle=Math.floor(Date.now()/KLEINANZEIGEN_CYCLE_MS)) {
+  const v=cycle%3;
+  const items=[
+    {
+      zip:'87435',service:'Küchenmontage & Möbelaufbau',
+      titles:['Küchenmontage und Möbelaufbau in Kempten – zuverlässig','Möbelmontage & Küchenaufbau | Kempten 87435','Küche montieren lassen – Möbelaufbau in Kempten'],
+      intros:['Neue Küche oder Möbel zu montieren? Ich unterstütze Sie in Kempten und Umgebung.','Sie benötigen Hilfe beim Aufbau Ihrer Möbel oder bei der Küchenmontage?','Für Küchenmontage und Möbelaufbau im Raum Kempten: sorgfältig und zuverlässig.'],
+      body:'Ich übernehme den fachgerechten Aufbau von Schränken, Regalen, Betten und weiteren Möbeln sowie Montagearbeiten rund um Ihre Küche. Bitte senden Sie mir kurz Fotos und den gewünschten Termin – ich melde mich mit einer Einschätzung.'
+    },
+    {
+      zip:'87437',service:'Hausmeisterservice & Kleinreparaturen',
+      titles:['Hausmeisterservice und Kleinreparaturen – Kempten','Hilfe rund ums Haus | Hausmeisterservice 87437','Kleinreparaturen & Wohnungsservice in Kempten'],
+      intros:['Sie suchen zuverlässige Unterstützung rund um Haus oder Wohnung?','Kleine Reparatur offen oder Hilfe bei der laufenden Objektpflege nötig?','Praktische Hilfe für Haus, Wohnung und Immobilie im Raum Kempten.'],
+      body:'Ich unterstütze bei Kleinreparaturen, Ausbesserungen, Silikonfugen, Sockelleisten, Türen und allgemeinen Arbeiten rund um Haus und Wohnung. Beschreiben Sie kurz, was erledigt werden soll.'
+    },
+    {
+      zip:'87439',service:'Renovierung & Bodenverlegen',
+      titles:['Renovierung und Vinylboden verlegen – Kempten','Laminat & Vinyl verlegen | Renovierung 87439','Bodenverlegung und Wohnungsrenovierung in Kempten'],
+      intros:['Sie möchten einen Raum auffrischen oder einen neuen Boden verlegen lassen?','Für Renovierungsarbeiten und Bodenverlegung im Raum Kempten bin ich Ihr Ansprechpartner.','Neuer Vinyl- oder Laminatboden geplant? Ich unterstütze bei der Umsetzung.'],
+      body:'Angebotene Arbeiten nach Absprache: Laminat und Vinyl verlegen, Sockelleisten montieren, kleinere Boden- und Fliesenreparaturen, Spachtel- und Ausbesserungsarbeiten sowie weitere Renovierungsarbeiten.'
+    }
+  ];
+  return items.map((item,index)=>{
+    const title=item.titles[(v+index)%item.titles.length]+' · '+item.zip;
+    const intro=item.intros[(v+index)%item.intros.length];
+    const text=[intro,item.body,'Einsatzgebiet: '+(item.zip==='87435'?'Kempten 87435 und Umgebung':item.zip==='87437'?'Kempten 87437 und Umgebung':'Kempten 87439 und Umgebung')+'.','MS Handwerk & Service','Saubere und zuverlässige Arbeit · faire Preise · kostenlose Besichtigung nach Absprache.','Kontakt: 0176 36336476 (Telefon / WhatsApp).','Bitte senden Sie Ihre Anfrage mit Ort, kurzer Beschreibung und – wenn möglich – Fotos.'].join('\n\n');
+    return 'ANZEIGE '+(index+1)+' · '+item.service+'\nTitel: '+title+'\n\n'+text;
+  });
+}
 function adDraft(product) {
   const title=clean(product.title).slice(0,140);
   const url=product.onlineStoreUrl||('https://homestro.de/products/'+product.handle);
@@ -177,7 +207,12 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,generate
       const command=text.split(/\s+/)[0].split('@')[0].toLowerCase();
       const splitAt=text.indexOf(' '),argument=splitAt<0?'':text.slice(splitAt+1).trim();
       if(['/start','/help'].includes(command)) {
-        await send(chatId,'Homestro + MS Handwerk Steuerung\n/report – Status Homestro und MS Handwerk\n/reklama Thema oder Produkt – Werbeentwürfe Facebook, Google und TikTok\n/werbung Produktname oder Shopify-URL – Homestro-Produktentwürfe\n/banner Produktname oder Shopify-URL – Banner mit Kostenfreigabe\n/banner_confirm ID – kostenpflichtige Bildgenerierung starten\n/status – Pilotstatus\n\nNormale Nachrichten kannst du auf Deutsch oder Tschechisch schreiben. Bezahlte Anzeigen bleiben gesperrt.');
+        await send(chatId,'Homestro + MS Handwerk Steuerung\n/report – Status Homestro und MS Handwerk\n/reklama Thema oder Produkt – Werbeentwürfe Facebook, Google und TikTok\n/inzerat – 3 Kleinanzeigen-Texte für MS Handwerk\n/werbung Produktname oder Shopify-URL – Homestro-Produktentwürfe\n/banner Produktname oder Shopify-URL – Banner mit Kostenfreigabe\n/banner_confirm ID – kostenpflichtige Bildgenerierung starten\n/status – Pilotstatus\n\nNormale Nachrichten kannst du auf Deutsch oder Tschechisch schreiben. Bezahlte Anzeigen bleiben gesperrt.');
+        return;
+      }
+      if(command==='/inzerat') {
+        const drafts=kleinanzeigenDrafts();
+        await send(chatId,'MS HANDWERK & SERVICE · KLEINANZEIGEN\n\nAlte Anzeigen bitte nach deiner Prüfung selbst entfernen und diese Texte anschließend neu einstellen. Es wird nichts automatisch gelöscht oder veröffentlicht.\n\n'+drafts.join('\n\n━━━━━━━━━━━━━━━━\n\n'));
         return;
       }
       if(command==='/status'||command==='/report') {
@@ -265,6 +300,40 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,generate
       }
     })().catch(error=>console.warn('[telegram] COMMAND_FAILED '+String(error?.message||'COMMAND_FAILED')));
   });
+  // Durable 14-day reminder: PostgreSQL stores the due date so restarts do not reset the interval.
+  if(configuredChat&&env.DATABASE_URL) {
+    try {
+      const {Pool}=require('pg');
+      const reminderPool=new Pool({connectionString:env.DATABASE_URL,max:1,connectionTimeoutMillis:10000,query_timeout:15000});
+      reminderPool.on('error',()=>console.warn('[telegram] REMINDER_DATABASE_CONNECTION_ERROR'));
+      const key='ms_handwerk_kleinanzeigen_14d';
+      const tick=async()=>{
+        const client=await reminderPool.connect();
+        try {
+          await client.query('BEGIN');
+          await client.query("CREATE TABLE IF NOT EXISTS telegram_reminder_schedule (reminder_key text PRIMARY KEY,next_due_at timestamptz NOT NULL,updated_at timestamptz NOT NULL DEFAULT now())");
+          await client.query("INSERT INTO telegram_reminder_schedule(reminder_key,next_due_at) VALUES($1,now()+interval '14 days') ON CONFLICT(reminder_key) DO NOTHING",[key]);
+          const due=await client.query("SELECT next_due_at FROM telegram_reminder_schedule WHERE reminder_key=$1 AND next_due_at<=now() FOR UPDATE SKIP LOCKED",[key]);
+          if(due.rows.length) {
+            const drafts=kleinanzeigenDrafts();
+            const message='ERINNERUNG · KLEINANZEIGEN · MS HANDWERK & SERVICE\nEs ist Zeit, deine alten Anzeigen zu prüfen, selbst zu löschen und die folgenden frischen Varianten neu einzustellen. Der Bot löscht und veröffentlicht nichts automatisch.\n\n'+drafts.join('\n\n━━━━━━━━━━━━━━━━\n\n');
+            const sent=await send(configuredChat,message);
+            if(sent)await client.query("UPDATE telegram_reminder_schedule SET next_due_at=GREATEST(next_due_at+interval '14 days',now()+interval '14 days'),updated_at=now() WHERE reminder_key=$1",[key]);
+          }
+          await client.query('COMMIT');
+        } catch(error) {
+          await client.query('ROLLBACK').catch(()=>{});
+          console.warn('[telegram] REMINDER_TICK_FAILED '+String(error?.message||'DATABASE_OR_SEND_FAILED'));
+        } finally {client.release();}
+      };
+      void tick();
+      const reminderTimer=setInterval(()=>void tick(),5*60*1000);
+      reminderTimer.unref?.();
+      console.log('[telegram] KLEINANZEIGEN_REMINDER_ENABLED '+JSON.stringify({intervalDays:14,durable:true}));
+    } catch(error) {console.warn('[telegram] KLEINANZEIGEN_REMINDER_DISABLED '+String(error?.message||'DATABASE_UNAVAILABLE'));}
+  } else {
+    console.log('[telegram] KLEINANZEIGEN_REMINDER_DISABLED '+JSON.stringify({chatConfigured:Boolean(configuredChat),databaseConfigured:Boolean(env.DATABASE_URL)}));
+  }
   void telegramApi(token,'setWebhook',{url:webhookUrl,secret_token:secret,allowed_updates:['message','callback_query']})
     .then(()=>console.log('[telegram] WEBHOOK_REGISTERED '+JSON.stringify({url:webhookUrl,chatRestrictionConfigured:Boolean(configuredChat)})))
     .catch(error=>console.warn('[telegram] WEBHOOK_SETUP_FAILED '+String(error?.message||'SET_WEBHOOK_FAILED')));
