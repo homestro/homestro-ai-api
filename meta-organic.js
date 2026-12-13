@@ -188,5 +188,46 @@ async function deleteKnownIncorrectPost({channel,id}, {fetchImpl=global.fetch,ge
   return {channel,id:postId,deleted:true};
 }
 
-module.exports = { registerMetaOrganic, publishOrganicDraft, deleteKnownIncorrectPost };
+
+async function publishOrganicImageDraft(draft,{fetchImpl=global.fetch,env=process.env,getCredentials,onCredentialError}={}) {
+  const credentials=getCredentials?await getCredentials():{token:String(env.META_PAGE_ACCESS_TOKEN||'').trim(),pageId:String(env.META_PAGE_ID||'').trim(),instagramId:String(env.META_INSTAGRAM_ACCOUNT_ID||'').trim()};
+  const {token,pageId,instagramId}=credentials;
+  if(!token||!/^\\d+$/.test(String(pageId))||!/^\\d+$/.test(String(instagramId)))throw new Error('META_IMAGE_PUBLISHING_CONFIGURATION_INCOMPLETE');
+  const assetUrl=new URL(String(draft.assetUrl||''));
+  const expectedOrigin=new URL(String(env.JARVIS_PUBLIC_ORIGIN||'https://homestro-ai-api-fixed-current-production.up.railway.app'));
+  if(assetUrl.protocol!=='https:'||assetUrl.origin!==expectedOrigin.origin||!/^\\/banner-assets\\/[a-f0-9]{32}\\.png$/.test(assetUrl.pathname)||assetUrl.search||assetUrl.hash)throw new Error('UNTRUSTED_BANNER_ASSET_URL');
+  const caption=String(draft.caption||'').slice(0,2000);
+  async function post(path,params){
+    const body=new URLSearchParams({...params,...(credentials.appsecretProof?{appsecret_proof:credentials.appsecretProof}:{})});
+    const response=await fetchImpl('https://graph.facebook.com/v26.0/'+path,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/x-www-form-urlencoded'},body,signal:AbortSignal.timeout(60000)});
+    const raw=await response.text();let data={};try{data=JSON.parse(raw);}catch{}
+    if(!response.ok||data.error){
+      if(data?.error?.code===190)await onCredentialError?.({metaCode:190},credentials);
+      console.error('[meta-organic] IMAGE_POST_FAILED '+JSON.stringify({path,status:response.status,code:data?.error?.code||null}));
+      throw new Error('META_IMAGE_PUBLISH_FAILED:'+path);
+    }
+    return data;
+  }
+  const facebook=await post(pageId+'/photos',{url:assetUrl.href,caption,published:'true'});
+  const container=await post(instagramId+'/media',{image_url:assetUrl.href,caption});
+  let state=null;
+  for(let i=0;i<12;i++){
+    await new Promise(resolve=>setTimeout(resolve,5000));
+    const u=new URL('https://graph.facebook.com/v26.0/'+container.id);
+    u.searchParams.set('fields','status_code');
+    if(credentials.appsecretProof)u.searchParams.set('appsecret_proof',credentials.appsecretProof);
+    const response=await fetchImpl(u,{headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(15000)});
+    const data=await response.json();
+    if(!response.ok||data.error)throw new Error('META_INSTAGRAM_IMAGE_STATUS_FAILED');
+    state=data.status_code;
+    if(state==='FINISHED')break;
+    if(state==='ERROR'||state==='EXPIRED')throw new Error('META_INSTAGRAM_IMAGE_CONTAINER_FAILED');
+  }
+  if(state!=='FINISHED')throw new Error('META_INSTAGRAM_IMAGE_PROCESSING_TIMEOUT');
+  const instagram=await post(instagramId+'/media_publish',{creation_id:container.id});
+  console.info('[meta-organic] IMAGE_POSTS_PUBLISHED '+JSON.stringify({facebookPostId:facebook.id||null,instagramPostId:instagram.id||null}));
+  return {facebook:{published:true,id:facebook.id||null},instagram:{published:true,id:instagram.id||null},paidAds:false};
+}
+
+module.exports = { registerMetaOrganic, publishOrganicDraft, publishOrganicImageDraft, deleteKnownIncorrectPost };
 
