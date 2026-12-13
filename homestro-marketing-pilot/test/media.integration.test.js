@@ -16,7 +16,7 @@ test('real FFmpeg: carousel creates cached JPEGs only; attached video creates ve
       '-f','lavfi','-i','sine=frequency=440:duration=4.2','-c:a','aac',
       '-c:v','libx264','-threads','1','-pix_fmt','yuv420p',join(dir,'fixture.mp4')]);
     const jpeg=await readFile(join(dir,'fixture.jpg')),mp4=await readFile(join(dir,'fixture.mp4'));
-    globalThis.fetch=async url=>new Response(String(url).endsWith('.mp4')?mp4:jpeg);
+    globalThis.fetch=async url=>new Response(String(url).includes('.mp4')?mp4:jpeg,{status:200,headers:{'Content-Type':String(url).includes('.mp4')?'video/mp4':'image/jpeg'}});
     const renderer=new MediaRenderer({dataDir:dir,mediaHosts:['cdn.shopify.com'],publicOrigin:'https://pilot.example'});
     const p={localized:{hook:'Mehr Übersicht in deinem Kühlschrank'},media:[
       {mediaContentType:'IMAGE',status:'READY',image:{url:'https://cdn.shopify.com/1.jpg'}},
@@ -49,7 +49,7 @@ test('real local OCR prefers a plain product photograph over a text-heavy image 
     execFileSync('ffmpeg',['-hide_banner','-loglevel','error','-y','-f','lavfi','-i','color=c=blue:s=100x100',
       '-frames:v','1','-threads','1',join(dir,'plain.jpg')]);
     const text=await readFile(join(dir,'text.jpg')),plain=await readFile(join(dir,'plain.jpg'));let downloads=0;
-    globalThis.fetch=async url=>{downloads++;return new Response(String(url).endsWith('text.jpg')?text:plain);};
+    globalThis.fetch=async url=>{downloads++;return new Response(String(url).includes('text.jpg')?text:plain,{status:200,headers:{'Content-Type':'image/jpeg'}});};
     const renderer=new MediaRenderer({dataDir:dir,mediaHosts:['cdn.shopify.com'],publicOrigin:'https://pilot.example',organicPolicy:'balanced-v1'});
     const urls=['https://cdn.shopify.com/text.jpg','https://cdn.shopify.com/plain.jpg'];
     const selected=await renderer.carousel(urls);assert.equal(selected.imageURLs.length,1);
@@ -87,7 +87,7 @@ test('AI Reel mode creates a vertical video with voice and captions from Shopify
     const file=join(dir,'assets',new URL(asset.videoURL).pathname.split('/').pop());
     const probe=JSON.parse(execFileSync('/usr/bin/ffprobe',['-v','error','-show_streams','-show_format','-of','json',file]).toString());
     const video=probe.streams.find(x=>x.codec_type==='video'),audio=probe.streams.find(x=>x.codec_type==='audio');
-    assert.equal(video.width,720);assert.equal(video.height,1280);assert.equal(video.codec_name,'h264');
+    assert.equal(video.width,1080);assert.equal(video.height,1920);assert.equal(video.codec_name,'h264');
     assert.equal(audio.codec_name,'aac');assert.ok(Number(probe.format.duration)>=5);
     // A layout repair reuses existing paid narration even when today's voice cap is full.
     await rm(file);renderer.cfg.videoDailyLimit=1;calls.length=0;
