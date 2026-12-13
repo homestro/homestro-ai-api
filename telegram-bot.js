@@ -96,7 +96,8 @@ function adDraft(product) {
   ].join('\n');
 }
 
-function registerTelegramBot(app,{env=process.env,getStatus,findProduct,generateBanner,publishBanner}={}) {\n  const pendingBanners=new Map();
+function registerTelegramBot(app,{env=process.env,getStatus,findProduct,generateBanner,publishBanner}={}) {
+  const pendingBanners=new Map();
   const token=String(env.TELEGRAM_BOT_TOKEN||'').trim();
   const secret=String(env.TELEGRAM_WEBHOOK_SECRET||'').trim();
   const configuredChat=String(env.TELEGRAM_CHAT_ID||'').trim();
@@ -107,7 +108,18 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,generate
     return false;
   }
   const webhookUrl='https://'+host+'/webhooks/telegram';
-  const sendPhoto=async(chatId,photo,caption,replyMarkup)=>{\n    const form=new FormData();\n    form.append('chat_id',String(chatId));\n    form.append('photo',new Blob([photo],{type:'image/png'}),'homestro-banner.png');\n    form.append('caption',String(caption||'').slice(0,1000));\n    if(replyMarkup)form.append('reply_markup',JSON.stringify(replyMarkup));\n    const response=await fetch('https://api.telegram.org/bot'+token+'/sendPhoto',{method:'POST',body:form,signal:AbortSignal.timeout(60000)});\n    const data=await response.json();\n    if(!response.ok||data.ok!==true)throw new Error('TELEGRAM_SEND_PHOTO_FAILED');\n    return data.result;\n  };\n  const send=async(chatId,text)=>{
+  const sendPhoto=async(chatId,photo,caption,replyMarkup)=>{
+    const form=new FormData();
+    form.append('chat_id',String(chatId));
+    form.append('photo',new Blob([photo],{type:'image/png'}),'homestro-banner.png');
+    form.append('caption',String(caption||'').slice(0,1000));
+    if(replyMarkup)form.append('reply_markup',JSON.stringify(replyMarkup));
+    const response=await fetch('https://api.telegram.org/bot'+token+'/sendPhoto',{method:'POST',body:form,signal:AbortSignal.timeout(60000)});
+    const data=await response.json();
+    if(!response.ok||data.ok!==true)throw new Error('TELEGRAM_SEND_PHOTO_FAILED');
+    return data.result;
+  };
+  const send=async(chatId,text)=>{
     const value=String(text||'').slice(0,MAX_MESSAGE_LENGTH);
     try{await telegramApi(token,'sendMessage',{chat_id:String(chatId),text:value,disable_web_page_preview:true});
       console.log('[telegram] SEND_OK '+JSON.stringify({length:value.length}));
@@ -118,6 +130,29 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,generate
     if(req.get('x-telegram-bot-api-secret-token')!==secret)return res.sendStatus(401);
     const message=req.body?.message;
     res.sendStatus(200);
+    const callback=req.body?.callback_query;
+    if(callback?.message?.chat?.id&&typeof callback.data==='string'){
+      const callbackChatId=String(callback.message.chat.id),data=callback.data;
+      void (async()=>{
+        if(configuredChat&&callbackChatId!==configuredChat)return;
+        await telegramApi(token,'answerCallbackQuery',{callback_query_id:callback.id});
+        const [action,id]=data.split(':');
+        const item=pendingBanners.get(id);
+        if(!item){await send(callbackChatId,'Dieser Banner-Entwurf ist abgelaufen. Bitte /banner erneut senden.');return;}
+        if(action==='banner_publish'){
+          if(typeof publishBanner!=='function'){await send(callbackChatId,'Meta-Bildveröffentlichung ist in diesem Deployment nicht verfügbar.');return;}
+          const result=await publishBanner({assetUrl:item.assetUrl,caption:item.caption,product:item.product});
+          await send(callbackChatId,'Meta-Veröffentlichung: '+JSON.stringify(result));
+          pendingBanners.delete(id);return;
+        }
+        if(action==='banner_retry'){
+          item.createdAt=Date.now();
+          const tariff='Eine erneute Bildgenerierung verursacht zusätzliche OpenAI-Kosten. GPT-Image-2.5-Sunburst: $4 je 1 Mio. Bild-Eingabetokens, $15 je 1 Mio. Bild-Ausgabetokens, $2,50 je 1 Mio. Texteingabetokens. Gesamtpreis variabel.';
+          await send(callbackChatId,tariff+' Bestätige mit /banner_confirm '+id);return;
+        }
+      })().catch(error=>console.warn('[telegram] BANNER_CALLBACK_FAILED '+String(error?.message||'FAILED')));
+      return;
+    }
     if(!message?.chat?.id||typeof message.text!=='string') {
       console.log('[telegram] UPDATE_IGNORED '+JSON.stringify({hasMessage:Boolean(message),hasText:typeof message?.text==='string'}));
       return;
@@ -155,7 +190,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,generate
         const id=require('node:crypto').randomUUID().replace(/-/g,'').slice(0,12);
         pendingBanners.set(id,{product,createdAt:Date.now(),confirmed:false});
         const tariff='OpenAI GPT-Image-2.5-Sunburst: $4 je 1 Mio. Bild-Eingabetokens und $15 je 1 Mio. Bild-Ausgabetokens; Texteingabe $2,50 je 1 Mio. Tokens. Der exakte Gesamtpreis ist variabel und hängt von der tatsächlichen Tokenmenge ab.';
-        await send(chatId,'BANNER-VORSCHAU / KOSTENFREIGABE\\nProdukt: '+product.title+'\\nPreis im Shop: ab '+Number(product.variants.nodes.find(v=>Number(v.price)>0)?.price||0).toLocaleString('de-DE',{style:'currency',currency:'EUR'})+'\\nHauptbild: vorhanden\\n\\n'+tariff+'\\n\\nEs wird noch kein Bild generiert. Wenn du die variablen API-Kosten akzeptierst, sende: /banner_confirm '+id);
+        await send(chatId,'BANNER-VORSCHAU / KOSTENFREIGABE\nProdukt: '+product.title+'\nPreis im Shop: ab '+Number(product.variants.nodes.find(v=>Number(v.price)>0)?.price||0).toLocaleString('de-DE',{style:'currency',currency:'EUR'})+'\nHauptbild: vorhanden\n\n'+tariff+'\n\nEs wird noch kein Bild generiert. Wenn du die variablen API-Kosten akzeptierst, sende: /banner_confirm '+id);
         return;
       }
       if(command==='/banner_confirm') {
@@ -166,7 +201,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,generate
         try{
           const result=await generateBanner({product:item.product});
           item.generating=false;item.confirmed=true;item.assetUrl=result.assetUrl;item.buffer=result.buffer;
-          item.caption=result.headline+'\\n'+result.subtitle+'\\nab '+result.price+' € | homestro.de';
+          item.caption=result.headline+'\n'+result.subtitle+'\nab '+result.price+' € | homestro.de';
           await sendPhoto(chatId,result.buffer,item.caption,{inline_keyboard:[[
             {text:'Schváleno – publikovat na FB/IG',callback_data:'banner_publish:'+id},
             {text:'Vygenerovat znovu',callback_data:'banner_retry:'+id}
