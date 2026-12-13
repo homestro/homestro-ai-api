@@ -263,8 +263,19 @@ async function aiProduct(input){
     throw lastError;
    }
    try{
-    const text=extractOpenAiResponseText(d,{httpStatus:r.status});
-    const parsed=cleanJson(text);
+    let assistantText;
+    try {
+     assistantText=extractOpenAiResponseText(d,{httpStatus:r.status});
+    }catch(error){
+     const output=Array.isArray(d?.output)?d.output:[];
+     const outputStructure=output.map(item=>{
+      const entry=item&&typeof item==='object'?item:{};
+      const parts=Array.isArray(entry.content)?entry.content.map(part=>String(part&&typeof part==='object'?part.type||'unknown':'unknown')).join(','):'';
+      return String(entry.type||'unknown')+(entry.role?':'+String(entry.role):'')+'['+parts+']';
+     }).join('|')||'none';
+     throw new Error('OpenAI response contained no usable assistant text (httpStatus='+String(r.status)+',responseStatus='+String(d?.status||'unknown')+',outputStructure='+outputStructure+')');
+    }
+    const parsed=cleanJson(assistantText);
     return parsed;
    }catch(e){
     lastError=e;
