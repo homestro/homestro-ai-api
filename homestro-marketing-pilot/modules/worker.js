@@ -18,7 +18,7 @@ function sameProductPage(a,b) {
 
 async function autoApproveVerifiedDrafts({client,store,freshSnapshot,cfg}) {
   if(!cfg.autonomyEnabled&&!cfg.publishingEnabled)return 0;
-  const candidates=(await client.query("SELECT * FROM marketing_posts WHERE status='draft_queued' AND channel IN ('facebook','instagram') AND product_id LIKE 'gid://shopify/Product/%' ORDER BY created_at DESC LIMIT 20")).rows;
+  const candidates=(await client.query("SELECT * FROM marketing_posts WHERE status='draft_queued' AND channel IN ('facebook','instagram') AND product_id LIKE 'gid://shopify/Product/%' AND COALESCE(payload->>'importedMedia','false')<>'true' AND COALESCE(payload->>'format','') IN ('image','carousel') AND COALESCE(payload->>'videoURL','')='' AND (cardinality($1::text[])=0 OR product_id=ANY($1::text[])) ORDER BY created_at DESC LIMIT 20",[cfg.organicPublishProductIds||[]])).rows;
   let approved=0;
   for(const job of candidates) {
     try {
@@ -102,7 +102,7 @@ export class Worker {
         }
         await autoApproveVerifiedDrafts({client,store:this.store,freshSnapshot:this.freshSnapshot,cfg:this.cfg});
         const job=(postId
-          ? await client.query("SELECT * FROM marketing_posts WHERE status='approved' AND id=$1 AND ($2::boolean OR NOT EXISTS (SELECT 1 FROM marketing_publication_schedule plan WHERE plan.queue='marketing_posts' AND plan.post_id=marketing_posts.id AND plan.scheduled_for>now()))",[postId,startupOverride])
+          ? await client.query("SELECT * FROM marketing_posts WHERE status='approved' AND id=$1 AND COALESCE(payload->>'importedMedia','false')<>'true' AND COALESCE(payload->>'format','') IN ('image','carousel') AND COALESCE(payload->>'videoURL','')='' AND (cardinality($3::text[])=0 OR product_id=ANY($3::text[])) AND ($2::boolean OR NOT EXISTS (SELECT 1 FROM marketing_publication_schedule plan WHERE plan.queue='marketing_posts' AND plan.post_id=marketing_posts.id AND plan.scheduled_for>now()))",[postId,startupOverride,this.cfg.organicPublishProductIds||[]])
           : this.cfg.autonomyEnabled
             ? await client.query(`SELECT s.* FROM marketing_posts s WHERE s.status='approved'
               AND ($4::boolean OR NOT EXISTS (SELECT 1 FROM marketing_publication_schedule plan WHERE plan.queue='marketing_posts' AND plan.post_id=s.id AND plan.scheduled_for>now()))
@@ -111,6 +111,9 @@ export class Worker {
                 AND current_product.status='ready' AND current_product.document->>'status'='ACTIVE'
                 AND current_product.document->>'revision'=s.payload->>'productRevision')
               AND NOT (s.product_id=ANY($1::text[]))
+              AND COALESCE(s.payload->>'importedMedia','false')<>'true'
+              AND COALESCE(s.payload->>'format','') IN ('image','carousel') AND COALESCE(s.payload->>'videoURL','')=''
+              AND (cardinality($6::text[])=0 OR s.product_id=ANY($6::text[]))
               AND (SELECT count(*) FROM marketing_posts recent WHERE recent.channel=s.channel
                 AND ((recent.status='published' AND recent.published_at>now()-interval '24 hours')
                   OR (recent.status IN ('publishing','recovery_required') AND COALESCE(recent.attempted_at,recent.updated_at)>now()-interval '24 hours'))) < $2::int
@@ -130,8 +133,8 @@ export class Worker {
               AND ($3::int=0 OR $4::boolean OR NOT EXISTS (SELECT 1 FROM marketing_posts spaced WHERE spaced.channel=s.channel
                 AND spaced.status IN ('published','publishing','recovery_required')
                 AND COALESCE(spaced.published_at,spaced.attempted_at,spaced.updated_at)>now()-$3::int*interval '1 hour'))
-              ORDER BY CASE WHEN s.approved_by='auto-verified-shopify-product-v1' THEN 0 ELSE 1 END,s.approved_at DESC LIMIT 1`,[this.cfg.excludedProductIds||[],this.cfg.maxDailyPerChannel,this.cfg.publishEveryHours||0,startupOverride,requiredChannel])
-            : await client.query("SELECT * FROM marketing_posts WHERE status='approved' AND NOT EXISTS (SELECT 1 FROM marketing_publication_schedule plan WHERE plan.queue='marketing_posts' AND plan.post_id=marketing_posts.id AND plan.scheduled_for>now()) ORDER BY approved_at LIMIT 1")).rows[0];
+              ORDER BY CASE WHEN s.approved_by='auto-verified-shopify-product-v1' THEN 0 ELSE 1 END,s.approved_at DESC LIMIT 1`,[this.cfg.excludedProductIds||[],this.cfg.maxDailyPerChannel,this.cfg.publishEveryHours||0,startupOverride,requiredChannel,this.cfg.organicPublishProductIds||[]])
+            : await client.query("SELECT * FROM marketing_posts WHERE status='approved' AND COALESCE(payload->>'importedMedia','false')<>'true' AND COALESCE(payload->>'format','') IN ('image','carousel') AND COALESCE(payload->>'videoURL','')='' AND (cardinality($1::text[])=0 OR product_id=ANY($1::text[])) AND NOT EXISTS (SELECT 1 FROM marketing_publication_schedule plan WHERE plan.queue='marketing_posts' AND plan.post_id=marketing_posts.id AND plan.scheduled_for>now()) ORDER BY approved_at LIMIT 1",[this.cfg.organicPublishProductIds||[]])).rows[0];
         if(!job){
           if(this.cfg.autonomyEnabled) {
             const d=(await client.query(`WITH approved AS (

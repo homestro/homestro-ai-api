@@ -32,6 +32,8 @@ export async function approveReviewed(store,cfg) {
     AND length(COALESCE(s.payload->>'caption','')) BETWEEN 20 AND 2200
     AND COALESCE(s.payload->>'caption','') !~* '(PayPal|Klarna|Gate B14|Was macht .+ im Alltag leichter)'
     AND COALESCE(s.payload->>'importedMedia','false')<>'true'
+    AND COALESCE(s.payload->>'format','') IN ('image','carousel') AND COALESCE(s.payload->>'videoURL','')=''
+    AND (cardinality($3::text[])=0 OR s.product_id=ANY($3::text[]))
     AND (COALESCE(s.payload->>'format','')<>'reels'
       OR s.payload->>'videoURL' LIKE $2 || '/marketing-assets/%.mp4')
     AND s.payload->>'productRevision'=p.document->>'revision'
@@ -41,7 +43,7 @@ export async function approveReviewed(store,cfg) {
       AND old.payload->>'caption'=s.payload->>'caption'
       AND old.payload->>'videoURL' IS NOT DISTINCT FROM s.payload->>'videoURL'
       AND old.payload->'imageURLs' IS NOT DISTINCT FROM s.payload->'imageURLs')
-    RETURNING s.id,s.channel`,[cfg.excludedProductIds||[],cfg.publicOrigin]);
+    RETURNING s.id,s.channel`,[cfg.excludedProductIds||[],cfg.publicOrigin,cfg.organicPublishProductIds||[]]);
   if(!result.rowCount) {
     const d=await store.pool.query(`WITH q AS (
       SELECT s.*,p.status AS product_state,p.document AS doc

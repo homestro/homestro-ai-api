@@ -75,6 +75,7 @@ export function config(env=process.env) {
     seoBlogId:env.PILOT_SEO_BLOG_ID||'gid://shopify/Blog/105535177023',seoAuthor:env.PILOT_SEO_AUTHOR||'Homestro Redaktion'};
   cfg.autonomyEnabled=env.PILOT_AUTONOMY_POLICY==='homestro-reviewed-organic-v1';
   cfg.excludedProductIds=(env.META_ORGANIC_EXCLUDED_PRODUCT_IDS||'').split(',').map(x=>x.trim()).filter(Boolean);
+  cfg.organicPublishProductIds=(env.META_ORGANIC_PUBLISH_PRODUCT_IDS||'').split(',').map(x=>x.trim()).filter(Boolean);
   if(!/^v\d+\.\d+$/.test(cfg.graphVersion) || !/^\d+$/.test(cfg.pageId) || !/^\d+$/.test(cfg.instagramId))fail('INVALID_META_CONFIG');
   if(!Number.isInteger(cfg.publishEveryHours)||cfg.publishEveryHours<0||cfg.publishEveryHours>24)fail('INVALID_PUBLISH_INTERVAL');
   if(!['','balanced-v1'].includes(cfg.organicPolicy))fail('INVALID_ORGANIC_POLICY');
