@@ -81,7 +81,7 @@ test('changed source never gets queued and checksum/product reassignment is refu
 });
 test('imported approval binds exact visual SHA and revision; TikTok keeps its independent consent gate',()=>{
  const meta=metadata(Buffer.from('x')),asset={format:'reels',imageURLs:[],videoURL:'https://publisher.example/marketing-assets/'+'a'.repeat(64)+'.mp4'};
- const payload=importedPost(product,'tiktok',asset,{},meta,{}),j={status:'draft_queued',channel:'tiktok',revision:'payload-r',payload};
+ const payload=importedPost(product,'tiktok',asset,{publicOrigin:'https://publisher.example',excludedProductIds:[]},meta,{accounts:{tiktok:'a'.repeat(24)},publishingEnabled:true}),j={status:'draft_queued',channel:'tiktok',revision:'payload-r',payload};
  assert.throws(()=>validateImportedReview(j,{reviewer:'owner'}),{code:'IMPORTED_VISUAL_REVIEW_REQUIRED'});
  const body={reviewer:'owner',expectedRevision:'payload-r',assetSha256:meta.sha256,content_preview_confirmed:true};
  assert.throws(()=>approvePayload(j,body,product.revision),{code:'TIKTOK_PREVIEW_CONSENT_REQUIRED'});
@@ -89,8 +89,8 @@ test('imported approval binds exact visual SHA and revision; TikTok keeps its in
  assert.equal(approvePayload(j,body,product.revision).payload.requiresVisualReview,false);
 });
 test('automatic native approvals explicitly exclude imported media',async()=>{
- let sql;await approveReviewed({pool:{query:async q=>{sql=q;return {rowCount:0};}}},{autonomyEnabled:true});
- assert.match(sql,/COALESCE\(s.payload->>'importedMedia','false'\)<>'true'/);
+ const statements=[];await approveReviewed({pool:{query:async q=>{statements.push(q);return {rowCount:0,rows:[]};}}},{autonomyEnabled:true});
+ assert.match(statements[0],/COALESCE\(s.payload->>'importedMedia','false'\)<>'true'/);
 });
 test('queue status distinguishes draft, approval and actual publication receipt',async()=>{
  const {dir,bytes}=await fixture();try{
