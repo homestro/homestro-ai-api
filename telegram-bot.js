@@ -218,7 +218,8 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,generate
       if(command==='/inzerat') {
         await send(chatId,'MS HANDWERK & SERVICE · KLEINANZEIGEN\n\nAlte Anzeigen bitte nach deiner Prüfung selbst entfernen und diese Texte anschließend neu einstellen. Es wird nichts automatisch gelöscht oder veröffentlicht.\n\n'+buildKleinanzeigenDrafts());
         return;
-      }\n      if(command==='/status'||command==='/report') {
+      }
+      if(command==='/status'||command==='/report') {
         const status=await getStatus?.()||{};
         await send(chatId,statusText(status));
         return;
