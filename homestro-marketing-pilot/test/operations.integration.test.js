@@ -3,8 +3,11 @@ import assert from 'node:assert/strict';
 import {MarketingOperations,publicationSlot,queueReadback,videoScenario} from '../modules/operations.js';
 import {Store} from '../modules/store.js';
 import {Worker} from '../modules/worker.js';
+import {carouselAssetKey} from '../modules/media.js';
 const date=new Date('2026-10-27T10:00:00Z');
-const product={id:'gid://shopify/Product/1',revision:'rev',status:'ACTIVE',variants:[{available:true,price:39}],media:[]};
+const sourcePhoto='https://cdn.shopify.com/s/files/1/1/files/homestro-photo.jpg';
+const publicPhoto='https://publisher.example/marketing-assets/'+carouselAssetKey(sourcePhoto)+'.jpg';
+const product={id:'gid://shopify/Product/1',revision:'rev',status:'ACTIVE',contentReviewed:true,localized:{language:'de',hook:'Mehr Übersicht für deinen Alltag'},variants:[{available:true,price:39}],media:[{mediaContentType:'IMAGE',status:'READY',image:{url:sourcePhoto}}]};
 function database(){
  const state={products:[{id:product.id,document:product,status:'ready'}],queues:[],imports:[],generated:[],schedules:new Map(),reports:new Map(),events:[]};
  const query=async(sql,args=[])=>{
@@ -41,16 +44,16 @@ function database(){
  };
  return {state,query,connect:async()=>({query,release(){}})};
 }
-const post=(id='one',overrides={})=>({id,queue:'marketing_posts',channel:'facebook',product_id:product.id,status:'approved',
- payload:{productRevision:'rev',videoURL:'https://publisher.example/existing.mp4',importedJobId:'existing-video'},remote:{},...overrides});
+const post=(id='one',overrides={})=>({id,queue:'marketing_posts',channel:'facebook',product_id:product.id,status:'approved',approved_by:'owner',approved_at:date,
+ payload:{productRevision:'rev',format:'image',imageURLs:[publicPhoto],videoURL:null,caption:'Mehr Übersicht für deinen Alltag. Entdecke das Produkt bei Homestro.',title:'Homestro Produkt',adSpendEUR:0,requiresReview:false},remote:{},...overrides});
 const cfg={workerEnabled:true,publishingEnabled:true,publishAroundClock:true,maxDailyPosts:4,maxDailyPerChannel:2};
-test('existing video inventory → persistent schedule → native publisher → platform ID → restart/daily report, with no generation',async()=>{
+test('Shopify product photo → persistent schedule → native publisher → platform ID → restart/daily report, with no video generation',async()=>{
  const pool=database();pool.state.queues.push(post());
- pool.state.imports.push({metadata:{kind:'video'},state:'queued'});let sends=0;
+ let sends=0;
  const operations=new MarketingOperations({pool,cfg,clock:()=>date});await operations.migrate();
  const prepared=await operations.tick();
- assert.equal(prepared.media.importedVideos,1);assert.equal(prepared.media.importedImages,0);
- assert.equal(prepared.receipts[0].mediaKind,'video');assert.equal(prepared.receipts[0].scheduledFor,date.toISOString());assert.equal(prepared.newPublicationConfirmed,false);
+ assert.equal(prepared.media.importedVideos,0);assert.equal(prepared.media.importedImages,0);
+ assert.equal(prepared.receipts[0].mediaKind,'image');assert.equal(prepared.receipts[0].scheduledFor,date.toISOString());assert.equal(prepared.newPublicationConfirmed,false);
  const store=new Store(pool);store.withWorkerLock=async fn=>fn({query:pool.query});
  const worker=new Worker({store,cfg:{...cfg,autonomyEnabled:true},freshSnapshot:async()=>product,isPublishingWindow:()=>true,
   meta:{verifyConnection:async()=>{},publish:async(_,checkpoint)=>{sends++;await checkpoint({postId:'12345'});},request:async()=>({id:'12345',permalink_url:'https://www.facebook.com/123/posts/12345'})}});
