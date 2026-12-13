@@ -11,7 +11,7 @@ test('automatic preparation requires validated German content but not a separate
     assert.equal(reviewedSource({...good,[field]:false}),false);
 });
 test('automatic approval uses an available current Shopify price and does not require supplier-cost review',async()=>{
-  let sql,params;await approveReviewed({pool:{query:async(q,p)=>{sql=q;params=p;return {rowCount:0};}}},{autonomyEnabled:true,excludedProductIds:['excluded'],organicPublishProductIds:['selected']});
+  let sql,params;await approveReviewed({pool:{query:async(q,p)=>{sql=q;params=p;return {rowCount:1,rows:[]};}}},{autonomyEnabled:true,excludedProductIds:['excluded'],organicPublishProductIds:['selected']});
   assert.doesNotMatch(sql,/priceReviewed/);
   assert.match(sql,/p\.document->>'contentReviewed'='true'/);
   assert.match(sql,/COALESCE\(s\.payload->>'format',''\)<>'reels'/);
