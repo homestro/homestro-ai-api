@@ -18,7 +18,7 @@ function sameProductPage(a,b) {
 
 async function autoApproveVerifiedDrafts({client,store,freshSnapshot,cfg}) {
   if(!cfg.autonomyEnabled&&!cfg.publishingEnabled)return 0;
-  const candidates=(await client.query("SELECT * FROM marketing_posts WHERE status='draft_queued' AND channel IN ('facebook','instagram') AND product_id LIKE 'gid://shopify/Product/%' AND COALESCE(payload->>'importedMedia','false')<>'true' AND COALESCE(payload->>'format','') IN ('image','carousel') AND COALESCE(payload->>'videoURL','')='' AND (cardinality($1::text[])=0 OR product_id=ANY($1::text[])) ORDER BY created_at DESC LIMIT 20",[cfg.organicPublishProductIds||[]])).rows;
+  const candidates=(await client.query("SELECT * FROM marketing_posts WHERE status='draft_queued' AND channel IN ('facebook','instagram') AND product_id LIKE 'gid://shopify/Product/%' AND COALESCE(payload->>'importedMedia','false')<>'true' AND COALESCE(payload->>'format','') IN ('image','carousel') AND COALESCE(payload->>'videoURL','')='' AND product_id=ANY($1::text[]) ORDER BY created_at DESC LIMIT 20",[cfg.organicPublishProductIds||[]])).rows;
   let approved=0;
   for(const job of candidates) {
     try {
