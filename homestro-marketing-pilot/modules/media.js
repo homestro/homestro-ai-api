@@ -223,8 +223,19 @@ export class MediaRenderer {
     if(excludedProduct(product))fail('PRODUCT_EXCLUDED_FROM_SOCIAL');
     const selected=extractMedia(product.media);
     if(!selected.videoURL && !selected.images.length) fail('NO_MARKETING_MEDIA');
+    // Optional narration/video is attempted first. Provider/quota failures must
+    // not disable an already usable organic photo post; real media faults remain visible.
+    if(this.cfg.aiVideoEnabled) {
+      try { return await this.aiReel(product,selected); }
+      catch(error) {
+        const code=codeOf(error);
+        if(!['AI_VIDEO_DAILY_LIMIT','OPENAI_RATE_LIMIT','OPENAI_QUOTA_EXCEEDED','OPENAI_AUTH_FAILED','OPENAI_API_KEY_REQUIRED'].includes(code)) throw error;
+        log('OPTIONAL_VIDEO_UNAVAILABLE',{productId:product.id,reason:code});
+      }
+    }
     if(selected.images.length>=2) return this.renderImageReel(product,selected);
-    return {format:'skipped',videoURL:null,imageURLs:[],reason:'FEWER_THAN_TWO_VERIFIED_HTTP_200_PRODUCT_IMAGES'};
+    if(selected.images.length===1) return this.carousel(selected.images,1);
+    return {format:'skipped',videoURL:null,imageURLs:[],reason:'NO_VERIFIED_IMAGE_FALLBACK'};
   }
   async renderImageReel(product,selected) {
     const gallery=await this.carousel(selected.images,12);
