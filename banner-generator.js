@@ -5,7 +5,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { chromium } = require('playwright');
 
-const clean = value => String(value || '').replace(/<[^>]*>/g, ' ').replace(/\\s+/g, ' ').trim();
+const clean = value => String(value || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 function priceFor(product) {
@@ -50,7 +50,7 @@ async function makeCopy(product, apiKey, env) {
     const data = await response.json();
     if (!response.ok) throw new Error('OPENAI_COPY_HTTP_'+response.status);
     const parsed = JSON.parse(data?.choices?.[0]?.message?.content || '{}');
-    const headline = clean(parsed.headline).split(/\\s+/).slice(0,4).join(' ');
+    const headline = clean(parsed.headline).split(/\s+/).slice(0,4).join(' ');
     return {headline:headline || fallback.headline,subtitle:title};
   } catch (error) {
     console.warn('[banner] COPY_FALLBACK '+String(error?.message || 'COPY_FAILED'));
