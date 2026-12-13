@@ -71,15 +71,23 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct}={}) {
   const webhookUrl='https://'+host+'/webhooks/telegram';
   const send=async(chatId,text)=>{
     const value=String(text||'').slice(0,MAX_MESSAGE_LENGTH);
-    try{await telegramApi(token,'sendMessage',{chat_id:String(chatId),text:value,disable_web_page_preview:true});}
+    try{await telegramApi(token,'sendMessage',{chat_id:String(chatId),text:value,disable_web_page_preview:true});
+      console.log('[telegram] SEND_OK '+JSON.stringify({length:value.length}));
+    }
     catch(error){console.warn('[telegram] SEND_FAILED '+String(error?.message||'SEND_FAILED'));}
   };
   app.post('/webhooks/telegram',async(req,res)=>{
     if(req.get('x-telegram-bot-api-secret-token')!==secret)return res.sendStatus(401);
     const message=req.body?.message;
     res.sendStatus(200);
-    if(!message?.chat?.id||typeof message.text!=='string')return;
+    if(!message?.chat?.id||typeof message.text!=='string') {
+      console.log('[telegram] UPDATE_IGNORED '+JSON.stringify({hasMessage:Boolean(message),hasText:typeof message?.text==='string'}));
+      return;
+    }
     const chatId=String(message.chat.id),text=message.text.trim();
+    const commandForLog=text.split(/\\s+/)[0].split('@')[0].toLowerCase();
+    const chatAuthorized=!configuredChat||chatId===configuredChat;
+    console.log('[telegram] MESSAGE_RECEIVED '+JSON.stringify({command:commandForLog,chatAuthorized,textLength:text.length}));
     void (async()=>{
       if(configuredChat&&chatId!==configuredChat){await send(chatId,'Kein Zugriff auf diesen Homestro-Bot.');return;}
       if(!configuredChat) {
@@ -111,7 +119,34 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct}={}) {
         else await send(chatId,draft);
         return;
       }
-      await send(chatId,'Unbekannter Befehl. Sende /help.');
+      const apiKey=String(env.OPENAI_API_KEY||'').trim();
+      if(apiKey) {
+        try {
+          const response=await fetch('https://api.openai.com/v1/chat/completions',{
+            method:'POST',
+            headers:{'Authorization':'Bearer '+apiKey,'Content-Type':'application/json'},
+            body:JSON.stringify({
+              model:String(env.OPENAI_MODEL||'gpt-4o-mini'),
+              temperature:0.3,
+              max_tokens:500,
+              messages:[
+                {role:'system',content:'Du bist der Telegram-Assistent für Homestro und MS Handwerk & Service. Antworte knapp, praktisch und in der Sprache des Nutzers. Hilf bei Statusfragen, Marketing-Ideen und Textentwürfen. Behaupte niemals, dass eine Anzeige veröffentlicht, ein Auftrag gewonnen oder ein Verkauf erzielt wurde, wenn dies nicht verifiziert ist. Du darfst nur organische Entwürfe vorbereiten. Bezahlte Werbung bleibt gesperrt und darf niemals aktiviert werden. Wenn nach aktuellen Geschäftszahlen gefragt wird, verweise auf /report und erfinde keine Zahlen.'},
+                {role:'user',content:text.slice(0,3000)}
+              ]
+            }),
+            signal:AbortSignal.timeout(20000)
+          });
+          const payload=await response.json();
+          const answer=payload?.choices?.[0]?.message?.content;
+          if(!response.ok||!answer)throw new Error('OPENAI_REPLY_UNAVAILABLE');
+          await send(chatId,String(answer).slice(0,MAX_MESSAGE_LENGTH));
+        } catch(error) {
+          console.warn('[telegram] AI_REPLY_FAILED '+String(error?.message||'AI_REPLY_FAILED'));
+          await send(chatId,'Zprávu jsem přijal, ale AI odpověď se teď nepodařila. Zkus /help nebo /status.');
+        }
+      } else {
+        await send(chatId,'Zprávu jsem přijal. AI odpovědi nejsou aktivní, protože v této službě není nastaven OPENAI_API_KEY. Použij /help nebo /status.');
+      }
     })().catch(error=>console.warn('[telegram] COMMAND_FAILED '+String(error?.message||'COMMAND_FAILED')));
   });
   void telegramApi(token,'setWebhook',{url:webhookUrl,secret_token:secret,allowed_updates:['message']})
