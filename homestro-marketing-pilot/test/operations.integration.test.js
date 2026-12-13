@@ -47,7 +47,7 @@ function database(){
 }
 const post=(id='one',overrides={})=>({id,queue:'marketing_posts',channel:'facebook',product_id:product.id,status:'approved',approved_by:'owner',approved_at:date,
  payload:{productRevision:'rev',format:'image',imageURLs:[publicPhoto],videoURL:null,caption:'Mehr Übersicht für deinen Alltag. Entdecke das Produkt bei Homestro.',title:'Homestro Produkt',adSpendEUR:0,requiresReview:false},remote:{},...overrides});
-const cfg={workerEnabled:true,publishingEnabled:true,publishAroundClock:true,maxDailyPosts:4,maxDailyPerChannel:2};
+const cfg={workerEnabled:true,publishingEnabled:true,publishAroundClock:true,maxDailyPosts:4,maxDailyPerChannel:2,organicPublishProductIds:[product.id]};
 test('Shopify product photo → persistent schedule → native publisher → platform ID → restart/daily report, with no video generation',async()=>{
  const pool=database();pool.state.queues.push(post());
  let sends=0;
