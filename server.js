@@ -1937,8 +1937,11 @@ void Promise.resolve(registerTelegramBot(app,{
   };
  },
  findProduct:async(term)=>{
-  const match=String(term).match(/homestro\\.de\\/products\\/([a-z0-9-]+)/i);
-  const search=match?'handle:'+match[1]:'title:'+String(term).replace(/[\\"\\\\]/g,' ').trim();
+  const raw=String(term).trim();
+  const marker='homestro.de/products/';
+  const tail=raw.includes(marker)?raw.split(marker)[1]:'';
+  const handle=tail.split(/[?#/]/)[0];
+  const search=handle?'handle:'+handle:'title:'+raw.replaceAll('"',' ').replaceAll('\\',' ').trim();
   const data=await shopifyGraphQL('query TelegramProductSearch($query:String!){products(first:10,query:$query){nodes{id title handle status onlineStoreUrl variants(first:30){nodes{price inventoryQuantity}}}}}',{query:search});
   const products=data?.products?.nodes||[];
   return products.find(p=>p.status==='ACTIVE'&&p.onlineStoreUrl)||
