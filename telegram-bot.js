@@ -216,8 +216,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,generate
         return;
       }
       if(command==='/inzerat') {
-        const drafts=kleinanzeigenDrafts();
-        await send(chatId,'MS HANDWERK & SERVICE · KLEINANZEIGEN\n\nAlte Anzeigen bitte nach deiner Prüfung selbst entfernen und diese Texte anschließend neu einstellen. Es wird nichts automatisch gelöscht oder veröffentlicht.\n\n'+drafts.join('\n\n━━━━━━━━━━━━━━━━\n\n'));
+        await send(chatId,'MS HANDWERK & SERVICE · KLEINANZEIGEN\n\nAlte Anzeigen bitte nach deiner Prüfung selbst entfernen und diese Texte anschließend neu einstellen. Es wird nichts automatisch gelöscht oder veröffentlicht.\n\n'+buildKleinanzeigenDrafts());
         return;
       }\n      if(command==='/status'||command==='/report') {
         const status=await getStatus?.()||{};
@@ -344,4 +343,6 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,generate
   return true;
 }
 
-module.exports={registerTelegramBot,buildKleinanzeigenDrafts};
+function buildKleinanzeigenDrafts(){return kleinanzeigenDrafts().join('\n\n');}
+
+module.exports={registerTelegramBot,buildKleinanzeigenDrafts,kleinanzeigenDrafts};
