@@ -14,7 +14,7 @@ import {secureEqual,codeOf,log,fail,config,hash} from './core.js';
 import {compilePost} from './localization.js';
 import {Store} from './store.js';
 import {fetchProduct,syncCatalog} from './shopify.js';
-import {MediaRenderer} from './media.js';
+import {MediaRenderer,extractMedia} from './media.js';
 import {ensureApprovedAssets} from './approved-assets.js';
 import {Ingestion,snapshot} from './ingestion.js';
 import {MetaOrganic} from './meta.js';
@@ -100,44 +100,53 @@ export async function attachMarketing(app,{pool,graphql,localizer,prepareInputs,
     catch(e){importedMedia=null;log('MEDIA_IMPORT_DISABLED',{reason:codeOf(e)});}
     const freeRenderer=new MediaRenderer({...cfg,aiVideoEnabled:false,openaiApiKey:''});
     const freeIngestion=new Ingestion({store,renderer:freeRenderer,localizer:createSourceLocalizer(),feeRate:cfg.feeRate,cfg});
+    const organicPhotoProductIds=new Set(cfg.organicPublishProductIds||[]);
+    const prepareShopifyPhotoAsset=async product=>{
+      const images=extractMedia(product?.media).images;
+      if(!images.length)fail('SHOPIFY_PRODUCT_PHOTOS_UNAVAILABLE');
+      return freeRenderer.carousel(images,12);
+    };
     const processProduct=async (id,{freeOnly=false}={})=>{
       try{
         if(cfg.excludedProductIds?.includes(id))return {processed:1,status:'excluded'};
         const raw=await fetchProduct(graphql,id),inputs=await extras(id,raw);
-        if(freeOnly){
+        if(freeOnly&&organicPhotoProductIds.has(id)){
           const previous=await store.product(id),source=snapshot(raw,inputs,cfg.feeRate);
-          if(previous?.status==='ready'&&previous.document.revision===source.revision&&previous.document.localized&&previous.document.localizationPrepared===true&&previous.document.asset?.format==='reels'&&previous.document.asset.videoURL&&typeof previous.document.asset.hook==='string'&&previous.document.asset.hook.trim()&&!previous.document.asset.previewOnly){
-            await ensureApprovedAssets({job:{id:'catalog-brain',payload:{...previous.document.asset,productRevision:source.revision}},source,cfg,renderer:freeRenderer});
+          if(previous?.status==='ready'&&previous.document.revision===source.revision&&previous.document.localized&&previous.document.localizationPrepared===true&&previous.document.status==='ACTIVE'&&previous.document.contentReviewed===true&&source.status==='ACTIVE'){
+            const photoAsset=await prepareShopifyPhotoAsset(source);
+            await ensureApprovedAssets({job:{id:'shopify-photo',payload:{...photoAsset,productRevision:source.revision}},source,cfg,renderer:freeRenderer});
             let queued=0;const queuedPostIds=[];
             const optimizedPrevious=await enrichStoredWithTrends(previous);
-            const prepared={...source,localized:optimizedPrevious.document.localized,asset:previous.document.asset};
+            const prepared={...source,localized:optimizedPrevious.document.localized,asset:photoAsset};
             for(const channel of ['facebook','instagram']){
               if(prepared.previouslyPublished?.[channel])continue;
-              const payload=compilePost(prepared,channel,prepared.asset,cfg);
-              payload.adSpendEUR=0;payload.requiresReview=false;
+              const payload=compilePost(prepared,channel,photoAsset,cfg);
+              payload.adSpendEUR=0;payload.requiresReview=false;payload.requiresVisualReview=false;
               const postId=await store.queue(id,channel,hash(payload),payload);if(postId){queued++;queuedPostIds.push(postId);}
             }
             try{await publishProductSeo(graphql,raw,prepared.localized);}catch(e){log('PRODUCT_SEO_SYNC_FAILED',{productId:id,reason:codeOf(e)});}
-            return {processed:1,status:'draft_queued',queued,queuedPostIds:queuedPostIds,assetFormat:prepared.asset.format,videoURL:prepared.asset.videoURL,scriptHook:previous.document.asset.hook,existingAssetReused:true};
+            return {processed:1,status:'draft_queued',queued,queuedPostIds,assetFormat:photoAsset.format,photoSource:'shopify_product_photos',videoURL:null};
           }
         }
-        const result=await (freeOnly?freeIngestion:ingestion).process(raw,inputs);
+        const result=await ((freeOnly||organicPhotoProductIds.has(id))?freeIngestion:ingestion).process(raw,inputs);
         if(result.status==='draft_queued' && result.processed) {
           const prepared=await enrichStoredWithTrends(await store.product(id));
           const doc=prepared?.document;
-          if(prepared?.status==='ready'&&doc?.status==='ACTIVE'&&doc.contentReviewed===true&&
-              doc.asset?.format==='reels'&&doc.asset.videoURL&&!doc.asset.previewOnly&&doc.localized) {
+          if(organicPhotoProductIds.has(id)&&prepared?.status==='ready'&&doc?.status==='ACTIVE'&&doc.contentReviewed===true&&doc.rejected!==true&&doc.localized) {
+            const photoAsset=await prepareShopifyPhotoAsset(doc);
+            await ensureApprovedAssets({job:{id:'shopify-photo',payload:{...photoAsset,productRevision:doc.revision}},source:doc,cfg,renderer:freeRenderer});
             let queued=Number(result.queued||0);
             const queuedPostIds=Array.isArray(result.queuedPostIds)?[...result.queuedPostIds]:[];
+            const photoPrepared={...doc,asset:photoAsset};
             for(const channel of ['facebook','instagram']) {
-              if(doc.previouslyPublished?.[channel])continue;
+              if(photoPrepared.previouslyPublished?.[channel])continue;
               try {
-                const payload=compilePost(doc,channel,doc.asset,cfg);
-                payload.adSpendEUR=0;payload.requiresReview=false;
+                const payload=compilePost(photoPrepared,channel,photoAsset,cfg);
+                payload.adSpendEUR=0;payload.requiresReview=false;payload.requiresVisualReview=false;
                 const postId=await store.queue(id,channel,hash(payload),payload);if(postId){queued++;queuedPostIds.push(postId);}
               } catch(e) { log('META_ORGANIC_QUEUE_PENDING',{productId:id,channel,reason:codeOf(e)}); }
             }
-            if(queued)log('META_ORGANIC_DRAFT_QUEUED',{productId:id,count:queued,format:doc.asset.format,adSpendEUR:0});
+            if(queued)log('META_ORGANIC_DRAFT_QUEUED',{productId:id,count:queued,format:photoAsset.format,source:'shopify_product_photos',adSpendEUR:0});
           }
           try {
             const seo=await publishProductSeo(graphql,raw,prepared?.document?.localized);
@@ -159,38 +168,16 @@ export async function attachMarketing(app,{pool,graphql,localizer,prepareInputs,
       }
     };
     const worker=new Worker({store,meta,cfg,freshSnapshot:fresh,ensureProductAssets:(job,source)=>ensureApprovedAssets({job,source,cfg,renderer}),prepareStartup:async channel=>{
-      const productId='gid://shopify/Product/16104466776446';
-      const reset=await pool.query(`UPDATE marketing_posts SET status='superseded',error_code='SAFE_RETRY_REENCODED_ASSET',updated_at=now()
-        WHERE product_id=$1 AND channel=$2 AND status='recovery_required' AND remote->>'postId' IS NULL
-          AND ((channel='facebook' AND remote->>'phase'='fb_upload_intent' AND remote->>'videoId' IS NOT NULL)
-            OR (channel='instagram' AND remote->>'phase'='ig_processing' AND remote->>'containerId' IS NOT NULL))
-        RETURNING id`,[productId,channel]);
-      if(reset.rowCount)log('STARTUP_SAFE_RECOVERY_RESET',{productId,channel,count:reset.rowCount,reason:'pre_publish_checkpoint_no_post_id',adSpendEUR:0});
-      const raw=await fetchProduct(graphql,productId);
-      const sourceInputs=prepareInputs&&raw?await prepareInputs(raw):null;
-      if(!sourceInputs?.contentReviewed||!sourceInputs?.germanCopy||sourceInputs.germanCopy.language!=='de'){
-        log('STARTUP_WINNER_SOURCE_UNVERIFIED',{productId,channel,contentReviewed:Boolean(sourceInputs?.contentReviewed),
-          germanCopy:Boolean(sourceInputs?.germanCopy),adSpendEUR:0});return false;
+      if(!organicPhotoProductIds.size){log('STARTUP_PHOTO_ALLOWLIST_EMPTY',{channel});return false;}
+      let queued=0;
+      for(const productId of organicPhotoProductIds){
+        const result=await processProduct(productId,{freeOnly:true});
+        queued+=Number(result?.queued||0);
+        log('STARTUP_PHOTO_PREPARATION_RESULT',{productId,channel,status:result?.status||'unknown',
+          queued:Number(result?.queued||0),assetFormat:result?.assetFormat||null,photoSource:result?.photoSource||null,
+          adSpendEUR:0});
       }
-      await store.recordGeneratedReview(productId,{contentReviewed:true,germanCopy:sourceInputs.germanCopy,
-        facts:sourceInputs.facts||[],previouslyPublished:sourceInputs.previouslyPublished||{}});
-      const current=await fresh(productId);
-      if(!current||current.status!=='ACTIVE'||current.rejected===true||
-        !current.variants?.some(v=>v.available&&Number(v.price)>0)){
-        log('STARTUP_WINNER_NOT_PUBLISHABLE',{productId,channel,active:current?.status==='ACTIVE',
-          rejected:current?.rejected===true,availableVariant:Boolean(current?.variants?.some(v=>v.available&&Number(v.price)>0)),adSpendEUR:0});
-        return false;
-      }
-      const staleAsset=await pool.query(`UPDATE marketing_products
-        SET document=jsonb_set(document,'{asset,previewOnly}','true'::jsonb,true),updated_at=now()
-        WHERE id=$1 AND status='ready' AND document->'asset' IS NOT NULL RETURNING id`,[productId]);
-      if(staleAsset.rowCount)log('STARTUP_REEL_REENCODE_FORCED',{productId,channel,reason:'meta_1080x1920_aac_spec',adSpendEUR:0});
-      const result=await processProduct(productId,{freeOnly:true});
-      log('STARTUP_PRODUCT_PREPARATION_RESULT',{productId,channel,status:result?.status||'unknown',
-        queued:Number(result?.queued||0),assetFormat:result?.assetFormat||null,
-        reasons:Array.isArray(result?.reasons)?result.reasons.slice(0,6):[],adSpendEUR:0});
-      if((result?.queued||0)>0){log('STARTUP_PRODUCT_PREPARED',{productId,channel,queued:result.queued,adSpendEUR:0});return true;}
-      log('STARTUP_NO_SAFE_ACTIVE_PRODUCT',{productId,channel,adSpendEUR:0});return false;
+      return queued>0;
     },ensureImportedAssets:(job,source)=>{
       if(!importedMedia)fail('IMPORTED_ASSET_VERIFIER_UNAVAILABLE');return importedMedia.ensure(job,source);
     }});
