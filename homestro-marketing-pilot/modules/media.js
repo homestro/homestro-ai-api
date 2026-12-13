@@ -23,13 +23,18 @@ export function shopifyJpegUrl(raw) {
 // Prefer product photographs with little embedded copy. OCR is a local heuristic,
 // not a language translation or a guarantee that a picture has no text.
 export function selectPhotos(photos,limit=4) {
-  const supplierComparison=p=>/srovn[-_]?\d*/i.test(decodeURIComponent((new URL(p.url).pathname.split('/').pop()||'')));
-  const englishPromo=p=>/\b(?:boxed|finger\s+toothbrush|toothbrush|before|after|before\s+and\s+after|gently\s+scrub|learning\s+machine|buy\s+now|free\s+shipping|best\s+seller|limited\s+offer|sale|off\s+today|portable|waterproof|adjustable|wireless|easy\s+to\s+use)\b/i.test(String(p.text||''));
-  const clean=photos.filter(p=>!supplierComparison(p)&&!englishPromo(p));
+  const mediaPath=raw=>{try{return new URL(raw).pathname;}catch{return String(raw||'').split(/[?#]/)[0];}};
+  const supplierComparison=p=>{
+    let name=mediaPath(p?.url).split('/').pop()||'';
+    try{name=decodeURIComponent(name);}catch{}
+    return /srovn[-_]?\\d*/i.test(name);
+  };
+  const englishPromo=p=>/\\b(?:boxed|finger\\s+toothbrush|toothbrush|before|after|before\\s+and\\s+after|gently\\s+scrub|learning\\s+machine|buy\\s+now|free\\s+shipping|best\\s+seller|limited\\s+offer|sale|off\\s+today|portable|waterproof|adjustable|wireless|easy\\s+to\\s+use)\\b/i.test(String(p.text||''));
+  const clean=photos.filter(p=>p?.url&&!supplierComparison(p)&&!englishPromo(p));
   const preferred=clean.filter(p=>p.words===null||p.words<=8);
   const byClarity=(a,b)=>(a.words??0)-(b.words??0);
   const ranked=preferred.length?preferred.sort(byClarity):[...clean].sort(byClarity);
-  return [...new Map(ranked.map(p=>[new URL(p.url).pathname,p])).values()].slice(0,Math.min(4,limit)).map(p=>p.url);
+  return [...new Map(ranked.map(p=>[mediaPath(p.url),p])).values()].slice(0,Math.min(4,limit)).map(p=>p.url);
 }
 function run(bin,args,timeout=120000,cwd) {
   return new Promise((resolve,reject)=>{
