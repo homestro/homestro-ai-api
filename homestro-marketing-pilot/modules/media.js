@@ -30,7 +30,7 @@ export function selectPhotos(photos,limit=4) {
     return /srovn[-_]?\\d*/i.test(name);
   };
   const englishPromo=p=>/\\b(?:boxed|finger\\s+toothbrush|toothbrush|before|after|before\\s+and\\s+after|gently\\s+scrub|learning\\s+machine|buy\\s+now|free\\s+shipping|best\\s+seller|limited\\s+offer|sale|off\\s+today|portable|waterproof|adjustable|wireless|easy\\s+to\\s+use)\\b/i.test(String(p.text||''));
-  const clean=photos.filter(p=>p?.url&&!supplierComparison(p)&&!englishPromo(p));
+  const clean=photos.filter(p=>p?.url&&(p.words===null||p.words===undefined||p.words<=40)&&!supplierComparison(p)&&!englishPromo(p));
   const preferred=clean.filter(p=>p.words===null||p.words<=8);
   const byClarity=(a,b)=>(a.words??0)-(b.words??0);
   const ranked=preferred.length?preferred.sort(byClarity):[...clean].sort(byClarity);
