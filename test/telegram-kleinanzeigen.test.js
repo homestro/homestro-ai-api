@@ -1,9 +1,9 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {buildKleinanzeigenDrafts}=require('../telegram-bot');
+const {kleinanzeigenDrafts}=require('../telegram-bot');
 test('Kleinanzeigen generator returns three distinct German local ads',()=>{
-  const drafts=buildKleinanzeigenDrafts(42);
+  const drafts=kleinanzeigenDrafts(42);
   assert.equal(drafts.length,3);
   assert.match(drafts[0],/Küchenmontage & Möbelaufbau/);
   assert.match(drafts[1],/Hausmeisterservice & Kleinreparaturen/);
@@ -14,5 +14,5 @@ test('Kleinanzeigen generator returns three distinct German local ads',()=>{
     assert.match(draft,/WhatsApp/);
     assert.doesNotMatch(draft,/Malerarbeiten/i);
   }
-  assert.notEqual(drafts[0],buildKleinanzeigenDrafts(43)[0]);
+  assert.notEqual(drafts[0],kleinanzeigenDrafts(43)[0]);
 });
