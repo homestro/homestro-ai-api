@@ -116,7 +116,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct}={}) {
       const command=text.split(/\s+/)[0].split('@')[0].toLowerCase();
       const splitAt=text.indexOf(' '),argument=splitAt<0?'':text.slice(splitAt+1).trim();
       if(['/start','/help'].includes(command)) {
-        await send(chatId,'Homestro-Steuerung\n/status – Pilotstatus\n/report – letzter Betriebsbericht\n/werbung Produktname oder Shopify-URL – Entwürfe für Facebook, Google und TikTok\n\nBezahlte Kampagnen bleiben gesperrt. Dieser Bot veröffentlicht keine Anzeigen.');
+        await send(chatId,'Homestro + MS Handwerk Steuerung\n/report – Status Homestro und MS Handwerk\n/reklama Thema oder Produkt – Werbeentwürfe Facebook, Google und TikTok\n/werbung Produktname oder Shopify-URL – Homestro-Produktentwürfe\n/status – Pilotstatus\n\nNormale Nachrichten kannst du auf Deutsch oder Tschechisch schreiben. Bezahlte Kampagnen bleiben gesperrt.');
         return;
       }
       if(command==='/status'||command==='/report') {
