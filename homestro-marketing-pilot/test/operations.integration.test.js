@@ -25,6 +25,7 @@ function database(){
   if(sql.startsWith('INSERT INTO marketing_daily_operations')){state.reports.set(args[0],structuredClone(args[1]));return {rows:[]};}
   if(sql.startsWith('SELECT report FROM marketing_daily_operations'))return {rows:state.reports.has(args[0])?[{report:state.reports.get(args[0])}]:[]};
   if(sql.startsWith('SELECT count(*)'))return {rows:[{count:0}]};
+  if(sql.startsWith("SELECT * FROM marketing_posts WHERE status='draft_queued'"))return {rows:[]};
   if(sql.includes('SELECT s.* FROM marketing_posts')||sql.startsWith("SELECT * FROM marketing_posts WHERE status='approved'")){
    // Simulate actual queue eligibility, including the persisted earliest send time.
    assert.match(sql,/marketing_publication_schedule/);
