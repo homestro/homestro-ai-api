@@ -125,7 +125,7 @@ test('media and variants are fully paginated',async()=>{
 });
 test('catalog continues beyond first product and reports honest metrics',async()=>{
   const r=await syncCatalog(async()=>({products:{nodes:[{id:'1',status:'ACTIVE',onlineStoreUrl:'https://homestro.de/products/a'},{id:'2',status:'ACTIVE',onlineStoreUrl:'https://homestro.de/products/b'}],pageInfo:{hasNextPage:false}}}),async id=>({processed:id==='1'?1:0,status:'pending_marketing'}));
-  assert.deepEqual(r,{processed:1,errors:1,pending:2});
+  assert.deepEqual(r,{processed:1,errors:1,pending:2,skippedUnpublished:0});
 });
 
 
