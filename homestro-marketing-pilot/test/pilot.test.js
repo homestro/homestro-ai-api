@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {pricing,trackingLink,config} from '../modules/core.js';
+import {mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {extractMedia,MediaRenderer,downloadMedia,selectPhotos} from '../modules/media.js';
 import {Ingestion,snapshot} from '../modules/ingestion.js';
 import {compilePost,shortPostTitle} from '../modules/localization.js';
@@ -24,7 +27,14 @@ function product(){const p=snapshot(raw,inputs);p.localized=germanCopy;return p;
 function job(channel='instagram',media=asset){return {id:'job',channel,status:'publishing',approved_by:'Mirko',approved_at:new Date(),payload:compilePost(product(),channel,media)};}
 function mockAPI(responses,inspect=()=>{}){
   const calls=[];
-  const fetcher=async(url,options={})=>{const c={url:new URL(url).toString(),method:options.method||'GET',body:Object.fromEntries(new URLSearchParams(options.body||'')),headers:options.headers};calls.push(c);inspect(c);const next=responses.shift();if(next instanceof Error)throw next;assert.ok(next,'Unexpected API call');return new Response(JSON.stringify(next),{status:200,headers:{'Content-Type':'application/json'}});};
+  const fetcher=async(url,options={})=>{
+    const parsed=new URL(url);
+    if(parsed.origin==='https://pilot.example'&&parsed.pathname.startsWith('/marketing-assets/'))
+      return new Response(new Uint8Array([0xff,0xd8,0xff,0xd9]),{status:200,headers:{'Content-Type':'image/jpeg'}});
+    const c={url:parsed.toString(),method:options.method||'GET',body:Object.fromEntries(new URLSearchParams(options.body||'')),headers:options.headers};
+    calls.push(c);inspect(c);const next=responses.shift();if(next instanceof Error)throw next;assert.ok(next,'Unexpected API call');
+    return new Response(JSON.stringify(next),{status:200,headers:{'Content-Type':'application/json'}});
+  };
   return {fetcher,calls};
 }
 test('unknown supplier cost never turns into a verified zero-cost margin',()=>{
@@ -104,10 +114,15 @@ test('Facebook carousel is organic multi-photo feed post',async()=>{
   assert.deepEqual(JSON.parse(m.calls.at(-1).body.attached_media),[{media_fbid:'11'},{media_fbid:'12'}]);
 });
 test('Facebook Reel finish precedes encoding completion check',async()=>{
-  const m=mockAPI([{video_id:'11',upload_url:'https://rupload.facebook.com/video-upload/v26.0/11'},
-    {success:true},{status:{uploading_phase:{status:'complete'}}},{success:true},{status:{publishing_phase:{status:'complete'}}}]);
-  await new MetaOrganic(cfg,m.fetcher).publish(job('facebook',{format:'reels',videoURL:`https://pilot.example/marketing-assets/${'a'.repeat(64)}.mp4`,imageURLs:[]}),async()=>{});
-  assert.equal(m.calls[3].body.upload_phase,'finish');
+  const dir=await mkdtemp(join(tmpdir(),'homestro-meta-reel-test-'));
+  try{
+    const key='a'.repeat(64);await mkdir(join(dir,'assets'),{recursive:true});
+    await writeFile(join(dir,'assets',key+'.mp4'),Buffer.alloc(12001));
+    const m=mockAPI([{video_id:'11',upload_url:'https://rupload.facebook.com/video-upload/v26.0/11'},
+      {success:true},{status:{uploading_phase:{status:'complete'}}},{success:true},{status:{publishing_phase:{status:'complete'}}}]);
+    await new MetaOrganic({...cfg,dataDir:dir},m.fetcher).publish(job('facebook',{format:'reels',videoURL:`https://pilot.example/marketing-assets/${key}.mp4`,imageURLs:[]}),async()=>{});
+    assert.equal(m.calls[3].body.upload_phase,'finish');
+  }finally{await rm(dir,{recursive:true,force:true});}
 });
 test('ambiguous publication is not automatically repeated',async()=>{
   const m=mockAPI([{id:'11'},{status_code:'FINISHED'},new Error('timeout')]);let phase;
