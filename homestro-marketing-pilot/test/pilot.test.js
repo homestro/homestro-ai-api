@@ -4,6 +4,7 @@ import {pricing,trackingLink,config} from '../modules/core.js';
 import {mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {execFileSync} from 'node:child_process';
 import {extractMedia,MediaRenderer,downloadMedia,selectPhotos} from '../modules/media.js';
 import {Ingestion,snapshot} from '../modules/ingestion.js';
 import {compilePost,shortPostTitle} from '../modules/localization.js';
