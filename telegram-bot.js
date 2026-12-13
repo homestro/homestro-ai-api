@@ -97,6 +97,75 @@ function kleinanzeigenDrafts(cycle=Math.floor(Date.now()/KLEINANZEIGEN_CYCLE_MS)
     return 'ANZEIGE '+(index+1)+' · '+item.service+'\nTitel: '+title+'\n\n'+text;
   });
 }
+
+function buildKleinanzeigenDrafts() {
+  const variants = [
+    {
+      zip: '87435',
+      service: 'Küchenmontage & Möbelaufbau',
+      title: 'Küchenmontage und Möbelaufbau in Kempten – zuverlässig & sauber',
+      body: 'Sie benötigen Unterstützung beim Aufbau Ihrer Möbel oder bei der Montage Ihrer Küche? MS Handwerk & Service unterstützt Sie in Kempten (87435) und Umgebung. Sorgfältiger Möbelaufbau, Montagearbeiten und praktische Hilfe rund um Küche und Haushalt.\n\nZuverlässige Ausführung, faire Preise und kostenlose Besichtigung nach Absprache.\n\nJetzt unverbindlich anfragen: 0176 36336476 – gerne auch per WhatsApp.'
+    },
+    {
+      zip: '87437',
+      service: 'Hausmeisterservice & Kleinreparaturen',
+      title: 'Hausmeisterservice und Kleinreparaturen – Kempten 87437',
+      body: 'Kleine Reparatur offen oder Hilfe rund um Haus und Wohnung gesucht? MS Handwerk & Service ist in Kempten (87437) und im Allgäu für Sie da. Wir übernehmen ausgewählte Kleinreparaturen, Ausbesserungen, Silikonfugen sowie praktische Arbeiten im und am Haus.\n\nSaubere Arbeit, faire Preise und eine kostenlose Besichtigung nach Absprache.\n\nKontakt: 0176 36336476 (Telefon / WhatsApp).'
+    },
+    {
+      zip: '87439',
+      service: 'Renovierung & Bodenverlegen',
+      title: 'Renovierung, Laminat und Vinyl verlegen in Kempten (87439)',
+      body: 'Sie möchten einen Raum auffrischen oder einen neuen Boden verlegen lassen? MS Handwerk & Service hilft in Kempten (87439) und Umgebung bei Renovierungen, Laminat- und Vinylverlegung, Sockelleisten und Ausbesserungen.\n\nPersönliche Absprache, zuverlässige Ausführung und faire Preise. Kostenlose Besichtigung nach Absprache.\n\nRufen Sie an oder schreiben Sie per WhatsApp: 0176 36336476.'
+    }
+  ];
+  return ['MS HANDWERK & SERVICE · KLEINANZEIGEN · ENTWÜRFE', 'Erst den alten Eintrag manuell löschen, dann einen passenden neuen Eintrag einstellen. Keine automatische Anmeldung oder Veröffentlichung.', ...variants.flatMap((v,i)=>[
+    '', (i+1)+'. '+v.service+' · PLZ '+v.zip, 'TITEL: '+v.title, 'TEXT:', v.body
+  ])].join('\\n');
+}
+
+async function startKleinanzeigenReminder({env,send,chatId}) {
+  if(!String(env.DATABASE_URL||'').trim() || !chatId) {
+    console.log('[telegram] KLEINANZEIGEN_REMINDER_DISABLED '+JSON.stringify({databaseConfigured:Boolean(env.DATABASE_URL),chatConfigured:Boolean(chatId)}));
+    return null;
+  }
+  let pool;
+  try {
+    const {Pool}=require('pg');
+    pool=new Pool({connectionString:env.DATABASE_URL,max:1,connectionTimeoutMillis:5000,query_timeout:10000});
+    await pool.query("CREATE TABLE IF NOT EXISTS ms_handwerk_kleinanzeigen_reminder (id smallint PRIMARY KEY CHECK(id=1), next_due_at timestamptz NOT NULL, updated_at timestamptz NOT NULL DEFAULT now())");
+  } catch(error) {
+    console.warn('[telegram] KLEINANZEIGEN_REMINDER_DB_UNAVAILABLE '+String(error?.message||'DB_ERROR'));
+    try{await pool?.end();}catch{}
+    return null;
+  }
+  const check=async()=>{
+    const client=await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const lock=await client.query("SELECT pg_try_advisory_xact_lock(741903140214) AS locked");
+      if(!lock.rows[0]?.locked){await client.query('ROLLBACK');return;}
+      await client.query("INSERT INTO ms_handwerk_kleinanzeigen_reminder(id,next_due_at) VALUES(1,now()+interval '14 days') ON CONFLICT(id) DO NOTHING");
+      const due=await client.query("SELECT next_due_at<=now() AS due FROM ms_handwerk_kleinanzeigen_reminder WHERE id=1 FOR UPDATE");
+      if(!due.rows[0]?.due){await client.query('COMMIT');return;}
+      await client.query('COMMIT');
+      await telegramApi(String(env.TELEGRAM_BOT_TOKEN),'sendMessage',{
+        chat_id:String(chatId),text:'ERINNERUNG · KLEINANZEIGEN\nEs ist Zeit, alte MS-Handwerk-Inserate manuell zu entfernen und mit frischen Texten neu einzustellen. Bitte keine identischen Doppelanzeigen veröffentlichen.\n\n'+buildKleinanzeigenDrafts(),
+        disable_web_page_preview:true
+      });
+      await pool.query("UPDATE ms_handwerk_kleinanzeigen_reminder SET next_due_at=now()+interval '14 days',updated_at=now() WHERE id=1");
+      console.log('[telegram] KLEINANZEIGEN_REMINDER_SENT');
+    } catch(error) {
+      try{await client.query('ROLLBACK');}catch{}
+      console.warn('[telegram] KLEINANZEIGEN_REMINDER_FAILED '+String(error?.message||'SEND_FAILED'));
+    } finally {client.release();}
+  };
+  const timer=setInterval(()=>void check(),60000);
+  timer.unref?.();
+  void check();
+  return {timer,pool};
+}
+
 function adDraft(product) {
   const title=clean(product.title).slice(0,140);
   const url=product.onlineStoreUrl||('https://homestro.de/products/'+product.handle);
@@ -207,7 +276,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,generate
       const command=text.split(/\s+/)[0].split('@')[0].toLowerCase();
       const splitAt=text.indexOf(' '),argument=splitAt<0?'':text.slice(splitAt+1).trim();
       if(['/start','/help'].includes(command)) {
-        await send(chatId,'Homestro + MS Handwerk Steuerung\n/report – Status Homestro und MS Handwerk\n/reklama Thema oder Produkt – Werbeentwürfe Facebook, Google und TikTok\n/inzerat – 3 Kleinanzeigen-Texte für MS Handwerk\n/werbung Produktname oder Shopify-URL – Homestro-Produktentwürfe\n/banner Produktname oder Shopify-URL – Banner mit Kostenfreigabe\n/banner_confirm ID – kostenpflichtige Bildgenerierung starten\n/status – Pilotstatus\n\nNormale Nachrichten kannst du auf Deutsch oder Tschechisch schreiben. Bezahlte Anzeigen bleiben gesperrt.');
+        await send(chatId,'Homestro + MS Handwerk Steuerung\n/report – Status Homestro und MS Handwerk\n/reklama Thema oder Produkt – Werbeentwürfe Facebook, Google und TikTok\n/inzerat – 3 Kleinanzeigen-Texte für MS Handwerk\n/werbung Produktname oder Shopify-URL – Homestro-Produktentwürfe\n/banner Produktname oder Shopify-URL – Banner mit Kostenfreigabe\n/banner_confirm ID – kostenpflichtige Bildgenerierung starten\n/inzerat – 3 neue Kleinanzeigen-Entwürfe\n/status – Pilotstatus\n\nNormale Nachrichten kannst du auf Deutsch oder Tschechisch schreiben. Bezahlte Anzeigen bleiben gesperrt.');
         return;
       }
       if(command==='/inzerat') {
@@ -215,7 +284,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,generate
         await send(chatId,'MS HANDWERK & SERVICE · KLEINANZEIGEN\n\nAlte Anzeigen bitte nach deiner Prüfung selbst entfernen und diese Texte anschließend neu einstellen. Es wird nichts automatisch gelöscht oder veröffentlicht.\n\n'+drafts.join('\n\n━━━━━━━━━━━━━━━━\n\n'));
         return;
       }
-      if(command==='/status'||command==='/report') {
+      if(command==='/inzerat') {\n        await send(chatId,buildKleinanzeigenDrafts());\n        return;\n      }\n      if(command==='/status'||command==='/report') {
         const status=await getStatus?.()||{};
         await send(chatId,statusText(status));
         return;
@@ -334,10 +403,10 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,generate
   } else {
     console.log('[telegram] KLEINANZEIGEN_REMINDER_DISABLED '+JSON.stringify({chatConfigured:Boolean(configuredChat),databaseConfigured:Boolean(env.DATABASE_URL)}));
   }
-  void telegramApi(token,'setWebhook',{url:webhookUrl,secret_token:secret,allowed_updates:['message','callback_query']})
+  const kleinanzeigenReminder=startKleinanzeigenReminder({env,send,chatId:configuredChat});\n  void telegramApi(token,'setWebhook',{url:webhookUrl,secret_token:secret,allowed_updates:['message','callback_query']})
     .then(()=>console.log('[telegram] WEBHOOK_REGISTERED '+JSON.stringify({url:webhookUrl,chatRestrictionConfigured:Boolean(configuredChat)})))
     .catch(error=>console.warn('[telegram] WEBHOOK_SETUP_FAILED '+String(error?.message||'SET_WEBHOOK_FAILED')));
   return true;
 }
 
-module.exports={registerTelegramBot};
+module.exports={registerTelegramBot,buildKleinanzeigenDrafts};
