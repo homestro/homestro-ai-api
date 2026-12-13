@@ -62,7 +62,7 @@ export async function approveReviewed(store,cfg) {
       count(*) FILTER (WHERE payload->>'productRevision'=doc->>'revision') AS revision_match,
       count(*) FILTER (WHERE length(COALESCE(payload->>'caption','')) BETWEEN 20 AND 2200) AS caption_length_ok,
       count(*) FILTER (WHERE COALESCE(payload->>'caption','') !~* '(PayPal|Klarna|Gate B14|Was macht .+ im Alltag leichter)') AS claims_clear
-    FROM q`).then(r=>r.rows[0]);
+    FROM q`).then(r=>r.rows?.[0]||{});
     log('AUTONOMY_APPROVAL_DIAGNOSTIC',d);
   }
   log('AUTONOMY_APPROVAL',{policy:'homestro-reviewed-organic-v1',approved:result.rowCount});
