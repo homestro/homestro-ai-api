@@ -45,6 +45,28 @@ function statusText(status={}) {
   ].join('\n');
 }
 
+function msHandwerkAdDraft(topic) {
+  const subject=clean(topic).slice(0,180)||'Haus- und Wohnungsservice';
+  const base='MS Handwerk & Service in Kempten und Umgebung: '+subject+'. Saubere und zuverlässige Arbeit, faire Preise und kostenlose Besichtigung. Kontakt: 0176 36336476.';
+  return [
+    'WERBUNG · ENTWÜRFE · NICHT VERÖFFENTLICHT',
+    '',
+    'Facebook',
+    'Sie suchen Unterstützung in Kempten und Umgebung? MS Handwerk & Service hilft bei '+subject+'. Saubere und zuverlässige Arbeit, faire Preise und kostenlose Besichtigung. Jetzt unverbindlich anfragen: 0176 36336476.',
+    '',
+    'Google Unternehmensprofil',
+    'MS Handwerk & Service – '+subject+' in Kempten und Umgebung. Zuverlässige Ausführung, faire Preise und kostenlose Besichtigung. Kontaktieren Sie uns telefonisch oder per WhatsApp unter 0176 36336476.',
+    '',
+    'TikTok · Kurzvideo',
+    'Hook: Sie brauchen Hilfe rund ums Haus in Kempten?',
+    'Szenen: Problem kurz zeigen → saubere Arbeitsvorbereitung → Ergebnis zeigen.',
+    'Voice-over: '+base,
+    'CTA: Jetzt unverbindlich anfragen – 0176 36336476.',
+    '',
+    'Hinweis: Entwürfe, nicht veröffentlicht. Keine bezahlte Anzeige aktiviert.'
+  ].join('\\n');
+}
+
 function adDraft(product) {
   const title=clean(product.title).slice(0,140);
   const url=product.onlineStoreUrl||('https://homestro.de/products/'+product.handle);
@@ -165,7 +187,11 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct}={}) {
           await send(chatId,String(answer).slice(0,MAX_MESSAGE_LENGTH));
         } catch(error) {
           console.warn('[telegram] AI_REPLY_FAILED '+String(error?.message||'AI_REPLY_FAILED'));
-          await send(chatId,'AI teď zprávu nemůže zpracovat: ověření OpenAI selhalo. Railway hlásí OPENAI_KEY_PREFLIGHT_FAILED status=401. Volné AI odpovědi a /reklama vyžadují platný OPENAI_API_KEY.');
+          if(command==='/reklama') {
+            await send(chatId,msHandwerkAdDraft(argument)+'\\n\\nOpenAI momentálně vrací HTTP 401; tento bezpečný šablonový návrh je záložní režim. Po opravě OPENAI_API_KEY bude /reklama používat AI.');
+          } else {
+            await send(chatId,'Zprávu jsem přijal, ale OpenAI ověření selhalo (HTTP 401). Volné konverzační odpovědi vyžadují platný OPENAI_API_KEY. /report funguje nezávisle na OpenAI.');
+          }
         }
       } else {
         await send(chatId,'AI odpovědi nejsou aktivní: v této službě chybí OPENAI_API_KEY.');
