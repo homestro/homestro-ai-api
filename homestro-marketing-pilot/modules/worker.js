@@ -112,6 +112,7 @@ export class Worker {
                 AND current_product.document->>'revision'=s.payload->>'productRevision')
               AND NOT (s.product_id=ANY($1::text[]))
               AND COALESCE(s.payload->>'importedMedia','false')<>'true'
+              AND COALESCE(s.payload->>'format','') IN ('image','carousel') AND COALESCE(s.payload->>'videoURL','')=''
               AND (cardinality($6::text[])=0 OR s.product_id=ANY($6::text[]))
               AND (SELECT count(*) FROM marketing_posts recent WHERE recent.channel=s.channel
                 AND ((recent.status='published' AND recent.published_at>now()-interval '24 hours')
