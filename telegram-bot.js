@@ -343,6 +343,6 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,generate
   return true;
 }
 
-function buildKleinanzeigenDrafts(){return kleinanzeigenDrafts().join('\n\n');}
+function buildKleinanzeigenDrafts(cycle){return kleinanzeigenDrafts(cycle).join('\n\n');}
 
 module.exports={registerTelegramBot,buildKleinanzeigenDrafts,kleinanzeigenDrafts};
