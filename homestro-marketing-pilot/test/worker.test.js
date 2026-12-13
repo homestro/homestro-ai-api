@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Worker} from '../modules/worker.js';
 
-const cfg={workerEnabled:true,publishingEnabled:true,maxDailyPosts:2};
+const cfg={workerEnabled:true,publishingEnabled:true,maxDailyPosts:2,organicPublishProductIds:['p1']};
 function setup({metaError=false,changed=false,tokenError=false}={}) {
   const statuses=[];let writes=0;
   const job={id:'1',product_id:'p1',status:'approved',approved_by:'Mirko',approved_at:new Date(),payload:{productRevision:'rev'},remote:{}};
@@ -25,8 +25,8 @@ test('autonomy enforces the configured per-channel daily cap',async()=>{
     meta:{},freshSnapshot:async()=>null,isPublishingWindow:()=>true});
   await worker.tick();
   assert.match(selectionQuery,/SELECT count\(\*\) FROM marketing_posts recent WHERE recent.channel=s.channel/);
-  assert.deepEqual(selectionParams,[[],3,0,false,null,[]]);
-  assert.ok(selectionQuery.includes('cardinality($6::text[])'));
+  assert.deepEqual(selectionParams,[[],3,0,false,null,['p1']]);
+  assert.ok(selectionQuery.includes('s.product_id=ANY($6::text[])'));
   assert.ok(selectionQuery.includes("COALESCE(s.payload->>'format','') IN ('image','carousel')"));
 });
 test('four-hour spacing blocks even explicit post publication before any remote write',async()=>{
