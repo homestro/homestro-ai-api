@@ -1940,7 +1940,7 @@ void Promise.resolve(registerTelegramBot(app,{
   const raw=String(term).trim();
   const marker='homestro.de/products/';
   const tail=raw.includes(marker)?raw.split(marker)[1]:'';
-  const handle=tail.split(/[?#/]/)[0];
+  const handle=tail.split('?')[0].split('#')[0].split('/')[0];
   const search=handle?'handle:'+handle:'title:'+raw.replaceAll('"',' ').replaceAll('\\',' ').trim();
   const data=await shopifyGraphQL('query TelegramProductSearch($query:String!){products(first:10,query:$query){nodes{id title handle status onlineStoreUrl variants(first:30){nodes{price inventoryQuantity}}}}}',{query:search});
   const products=data?.products?.nodes||[];
