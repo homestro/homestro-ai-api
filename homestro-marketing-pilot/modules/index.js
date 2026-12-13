@@ -99,7 +99,8 @@ export async function attachMarketing(app,{pool,graphql,localizer,prepareInputs,
     try{importedMedia=new ImportedMediaCoordinator({pool,cfg,fresh,social});await importedMedia.migrate();}
     catch(e){importedMedia=null;log('MEDIA_IMPORT_DISABLED',{reason:codeOf(e)});}
     const freeRenderer=new MediaRenderer({...cfg,aiVideoEnabled:false,openaiApiKey:''});
-    const freeIngestion=new Ingestion({store,renderer:freeRenderer,localizer:createSourceLocalizer(),feeRate:cfg.feeRate,cfg});
+    const photoRenderer={render:async product=>freeRenderer.carousel(extractMedia(product?.media).images,12)};
+    const freeIngestion=new Ingestion({store,renderer:photoRenderer,localizer:createSourceLocalizer(),feeRate:cfg.feeRate,cfg});
     const organicPhotoProductIds=new Set(cfg.organicPublishProductIds||[]);
     const prepareShopifyPhotoAsset=async product=>{
       const images=extractMedia(product?.media).images;
