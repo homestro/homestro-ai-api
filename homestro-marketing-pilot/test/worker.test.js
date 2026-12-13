@@ -25,7 +25,9 @@ test('autonomy enforces the configured per-channel daily cap',async()=>{
     meta:{},freshSnapshot:async()=>null,isPublishingWindow:()=>true});
   await worker.tick();
   assert.match(selectionQuery,/SELECT count\(\*\) FROM marketing_posts recent WHERE recent.channel=s.channel/);
-  assert.deepEqual(selectionParams,[[],3,0]);
+  assert.deepEqual(selectionParams,[[],3,0,false,null,[]]);
+  assert.match(selectionQuery,/cardinality\\(\\$6::text\\[\\]\\)/);
+  assert.match(selectionQuery,/COALESCE\\(s\\.payload->>'format',''\\) IN \\('image','carousel'\\)/);
 });
 test('four-hour spacing blocks even explicit post publication before any remote write',async()=>{
   const s=setup();s.worker.cfg={...cfg,publishEveryHours:4};
