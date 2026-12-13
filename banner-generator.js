@@ -123,7 +123,7 @@ async function generateBanner({product, env=process.env, assetDir='/tmp/homestro
   if (!product || product.status !== 'ACTIVE') throw new Error('BANNER_REQUIRES_ACTIVE_SHOPIFY_PRODUCT');
   if (!product.onlineStoreUrl) throw new Error('BANNER_PRODUCT_NOT_PUBLISHED');
   const imageUrl = product.featuredImage?.url;
-  if (!imageUrl || !/^https:\\/\\//i.test(imageUrl)) throw new Error('BANNER_PRODUCT_IMAGE_MISSING');
+  if (!imageUrl || !/^https:\/\//i.test(imageUrl)) throw new Error('BANNER_PRODUCT_IMAGE_MISSING');
   const apiKey = String(env.OPENAI_API_KEY || '').trim();
   const copy = await makeCopy(product,apiKey,env);
   const photo = await editProductPhoto(imageUrl,product.title,apiKey,env);
@@ -132,7 +132,7 @@ async function generateBanner({product, env=process.env, assetDir='/tmp/homestro
   const id = crypto.randomUUID().replace(/-/g,'');
   const filename = id+'.png';
   await fs.writeFile(path.join(assetDir,filename),buffer,{mode:0o600});
-  const origin = String(env.JARVIS_PUBLIC_ORIGIN || 'https://homestro-ai-api-fixed-current-production.up.railway.app').replace(/\\/$/,'');
+  const origin = String(env.JARVIS_PUBLIC_ORIGIN || 'https://homestro-ai-api-fixed-current-production.up.railway.app').replace(/\/$/,'');
   return {id,filename,buffer,assetUrl:origin+'/banner-assets/'+filename,headline:copy.headline,subtitle:copy.subtitle,price:priceFor(product),productTitle:clean(product.title),productUrl:product.onlineStoreUrl};
 }
 
