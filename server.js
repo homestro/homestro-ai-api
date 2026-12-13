@@ -35,6 +35,7 @@ const {syncGoogleMerchant}=require('./gmc-sync');
 const {syncMetaCatalog}=require('./meta-catalog-sync');
 const {registerShopOptimizer}=require('./shop-optimizer');
 const {registerShopifyCustomerChat}=require('./shopify-customer-chat');
+const {registerTelegramBot}=require('./telegram-bot');
 const cors=require('cors');
 const crypto=require('crypto');
 const {getProductRules,validateProductEconomics}=require('./homestro-rules');
@@ -1921,6 +1922,29 @@ app.post('/api/brain/run-now',apiKey,async(_req,res)=>{
  try{res.json(await runUnifiedBrainCycle('manual'))}
  catch(error){res.status(502).json({status:'FAILED',reason:String(error?.message||'BRAIN_CYCLE_FAILED').slice(0,100),ad_spend_eur:0.00});}
 });
+void Promise.resolve(registerTelegramBot(app,{
+ env:process.env,
+ getStatus:async()=>{
+  let publisher={};try{publisher=await marketingPilot.getStatus?.()||{};}catch{}
+  return {
+   service:process.env.RAILWAY_SERVICE_NAME||'homestro-ai-api-fixed-current',
+   workerEnabled:process.env.PILOT_WORKER_ENABLED==='true',
+   publishingEnabled:process.env.PILOT_PUBLISH_ENABLED==='true',
+   paidAdsLocked:String(process.env.PAID_ADS_ENABLED||'false').toLowerCase()!=='true'&&Number(process.env.MAX_DAILY_AD_SPEND_EUR||0)===0,
+   lastCycleStatus:brainLastCycle?.marketing_cycle?.publisher?.status||brainLastCycle?.marketing_cycle?.status||publisher.last_cycle_status||null,
+   lastCycleAt:brainLastCycle?.completed_at||publisher.last_cycle_at||null,
+   lastPublishedProduct:publisher.last_published_product||null
+  };
+ },
+ findProduct:async(term)=>{
+  const match=String(term).match(/homestro\\.de\\/products\\/([a-z0-9-]+)/i);
+  const search=match?'handle:'+match[1]:'title:'+String(term).replace(/[\\"\\\\]/g,' ').trim();
+  const data=await shopifyGraphQL('query TelegramProductSearch($query:String!){products(first:10,query:$query){nodes{id title handle status onlineStoreUrl variants(first:30){nodes{price inventoryQuantity}}}}}',{query:search});
+  const products=data?.products?.nodes||[];
+  return products.find(p=>p.status==='ACTIVE'&&p.onlineStoreUrl)||
+    products.find(p=>p.status==='ACTIVE')||null;
+ }
+})).catch(error=>console.warn('[telegram] INITIALIZATION_FAILED '+String(error?.message||'INIT_FAILED')));
 function logBrainFailure(error){
  brainLastCycle={status:'FAILED',reason:String(error?.message||'BRAIN_CYCLE_FAILED').slice(0,120),completed_at:new Date().toISOString(),marketing_cycle:{status:'FAILED'}};
  console.error('[brain-engine] '+brainLastCycle.reason);
