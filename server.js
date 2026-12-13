@@ -1933,7 +1933,8 @@ void Promise.resolve(registerTelegramBot(app,{
    paidAdsLocked:String(process.env.PAID_ADS_ENABLED||'false').toLowerCase()!=='true'&&Number(process.env.MAX_DAILY_AD_SPEND_EUR||0)===0,
    lastCycleStatus:brainLastCycle?.marketing_cycle?.publisher?.status||brainLastCycle?.marketing_cycle?.status||publisher.last_cycle_status||null,
    lastCycleAt:brainLastCycle?.completed_at||publisher.last_cycle_at||null,
-   lastPublishedProduct:publisher.last_published_product||null
+   lastPublishedProduct:publisher.last_published_product||null,
+    msHandwerk:(()=>{try{return require('./jarvis_agents/ms-handwerk-pipeline').status();}catch{return {enabled:false,lastCycle:null,social:{blockers:['MS_HANDWERK_STATUS_UNAVAILABLE']}};}})()
   };
  },
  findProduct:async(term)=>{
