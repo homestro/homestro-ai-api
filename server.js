@@ -1254,7 +1254,7 @@ async function processExistingDraftProduct(productId,token){ const d=await shopi
  finalTags.push(complete?'homestro-ai-complete':'homestro-ai-qa-pending');
  const cleanFinal=finalTags.filter(t=>(complete?t!=='homestro-ai-qa-pending':t!=='homestro-ai-complete')&&(contentComplete?t!=='homestro-ai-content-pending':t!=='homestro-ai-content-complete'));
  await setProductTags(productId,[...new Set(cleanFinal)],token);
- const activated=false; // Publication is a separate, explicit workflow; this processor only prepares DRAFT products.
+ const activated=false; // Activation is a separate, explicit workflow; this processor only prepares DRAFT products.
  const pendingChecks=[...new Set(contentQA.pendingReasons)];
  void marketingPilot.processProduct(productId).catch(()=>console.warn('[organic-pilot-v2] isolated pipeline hook failure'));
  if(pendingChecks.length)console.log('EXISTING_DRAFT_QA_PENDING',productId,'reason='+(supplierState.reason||landedEvidence.reason||'qa-incomplete'),'pendingChecks='+pendingChecks.join(','));
