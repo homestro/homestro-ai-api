@@ -32,6 +32,7 @@ export async function approveReviewed(store,cfg) {
     AND length(COALESCE(s.payload->>'caption','')) BETWEEN 20 AND 2200
     AND COALESCE(s.payload->>'caption','') !~* '(PayPal|Klarna|Gate B14|Was macht .+ im Alltag leichter)'
     AND COALESCE(s.payload->>'importedMedia','false')<>'true'
+    AND COALESCE(s.payload->>'format','') IN ('image','carousel') AND COALESCE(s.payload->>'videoURL','')=''
     AND (cardinality($3::text[])=0 OR s.product_id=ANY($3::text[]))
     AND (COALESCE(s.payload->>'format','')<>'reels'
       OR s.payload->>'videoURL' LIKE $2 || '/marketing-assets/%.mp4')
