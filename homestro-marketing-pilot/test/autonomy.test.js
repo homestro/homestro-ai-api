@@ -17,7 +17,7 @@ test('automatic approval uses an available current Shopify price and does not re
   assert.match(sql,/COALESCE\(s\.payload->>'format',''\)<>'reels'/);
   assert.match(sql,/jsonb_array_elements\(p\.document->'variants'\)/);
   assert.match(sql,/COALESCE\(\(v->>'price'\)::numeric,0\)>0/);
-  assert.match(sql,/IN \\('image','carousel'\\)/);
+  assert.ok(sql.includes("IN ('image','carousel')"));
   assert.deepEqual(params,[['excluded'],undefined,['selected']]);
 });
 test('publication uses Berlin local time in summer and winter',()=>{
