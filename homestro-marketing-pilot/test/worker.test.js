@@ -31,7 +31,7 @@ test('autonomy enforces the configured per-channel daily cap',async()=>{
 });
 test('four-hour spacing blocks even explicit post publication before any remote write',async()=>{
   const s=setup();s.worker.cfg={...cfg,publishEveryHours:4};
-  const job={id:'1',channel:'instagram',product_id:'p1',payload:{productRevision:'rev'}};
+  const job={id:'1',channel:'instagram',product_id:'p1',payload:{productRevision:'rev',format:'image',imageURLs:['https://api.example/marketing-assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.jpg'],videoURL:null,adSpendEUR:0,requiresReview:false}};
   s.worker.store.withWorkerLock=fn=>fn({query:async(sql,args)=>{
     if(sql.includes('AS recent')){assert.deepEqual(args,['instagram',4]);assert.match(sql,/interval '1 hour'/);return {rows:[{recent:1}]};}
     return {rows:sql.includes('count(*)')?[{count:0}]:[job]};
@@ -79,7 +79,7 @@ test('changed product invalidates old approval without publishing',async()=>{
 test('a different product posted on the same channel does not block this product',async()=>{
   const statuses=[];let writes=0;
   const job={id:'target',product_id:'p2',channel:'instagram',status:'approved',approved_at:new Date(),
-    payload:{productRevision:'rev',title:'Product 2'},remote:{}};
+    payload:{productRevision:'rev',format:'image',imageURLs:['https://api.example/marketing-assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.jpg'],videoURL:null,adSpendEUR:0,requiresReview:false,title:'Product 2'},remote:{}};
   const client={query:async sql=>{
     const q=String(sql);
     if(q.includes('SELECT s.* FROM marketing_posts'))return {rows:[job]};
@@ -88,7 +88,7 @@ test('a different product posted on the same channel does not block this product
   }};
   const store={withWorkerLock:fn=>fn(client),product:async()=>({status:'ready'}),
     setStatus:async(_id,status)=>statuses.push(status),checkpoint:async()=>{}};
-  const worker=new Worker({store,cfg:{...cfg,autonomyEnabled:true,maxDailyPosts:6,maxDailyPerChannel:3,excludedProductIds:[]},
+  const worker=new Worker({store,cfg:{...cfg,autonomyEnabled:true,maxDailyPosts:6,maxDailyPerChannel:3,excludedProductIds:[],organicPublishProductIds:['p2']},
     meta:{verifyConnection:async()=>{},publish:async()=>{writes++;}},
     freshSnapshot:async()=>({revision:'rev',status:'ACTIVE',variants:[{available:true,price:39}]}),isPublishingWindow:()=>true});
   await worker.tick();
