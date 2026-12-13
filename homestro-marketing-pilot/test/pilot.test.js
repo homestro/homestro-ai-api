@@ -117,7 +117,9 @@ test('Facebook Reel finish precedes encoding completion check',async()=>{
   const dir=await mkdtemp(join(tmpdir(),'homestro-meta-reel-test-'));
   try{
     const key='a'.repeat(64);await mkdir(join(dir,'assets'),{recursive:true});
-    await writeFile(join(dir,'assets',key+'.mp4'),Buffer.alloc(12001));
+    execFileSync('ffmpeg',['-hide_banner','-loglevel','error','-y','-f','lavfi','-i','color=c=blue:s=360x640:d=4',
+      '-f','lavfi','-i','sine=frequency=440:duration=4','-c:v','libx264','-threads','1','-pix_fmt','yuv420p',
+      '-c:a','aac','-movflags','+faststart',join(dir,'assets',key+'.mp4')]);
     const m=mockAPI([{video_id:'11',upload_url:'https://rupload.facebook.com/video-upload/v26.0/11'},
       {success:true},{status:{uploading_phase:{status:'complete'}}},{success:true},{status:{publishing_phase:{status:'complete'}}}]);
     await new MetaOrganic({...cfg,dataDir:dir},m.fetcher).publish(job('facebook',{format:'reels',videoURL:`https://pilot.example/marketing-assets/${key}.mp4`,imageURLs:[]}),async()=>{});
