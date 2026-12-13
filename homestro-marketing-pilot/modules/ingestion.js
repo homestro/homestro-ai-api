@@ -72,7 +72,11 @@ export class Ingestion {
               videoURL:m.videoURL,imageURLs:m.videoURL?[]:m.images.slice(0,10)};
             reasons.push('MEDIA_PREPARATION_PENDING');
           }else asset=await this.renderer.render(p);
-          if(asset?.format!=='reels'||!asset.videoURL){reasons.push(asset?.reason||'VERIFIED_REEL_ASSET_REQUIRED');asset=null;}
+          const validVideo=asset?.format==='reels'&&typeof asset.videoURL==='string'&&asset.videoURL.length>0&&
+            (!Array.isArray(asset.imageURLs)||asset.imageURLs.length===0);
+          const validPhotos=['image','carousel'].includes(asset?.format)&&Array.isArray(asset.imageURLs)&&
+            asset.imageURLs.length>=1&&asset.imageURLs.length<=10&&!asset.videoURL;
+          if(!validVideo&&!validPhotos){reasons.push(asset?.reason||'VERIFIED_MARKETING_ASSET_REQUIRED');asset=null;}
           p.asset=asset;
           if(asset)for(const channel of ['facebook','instagram']){
             if(p.previouslyPublished[channel])continue;
