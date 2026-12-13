@@ -55,17 +55,17 @@ test('normalization preserves source and restores missing exact rendition withou
   assert.equal(first.format,'image');assert.equal(first.fileSha256.length,64);
  }finally{await rm(dir,{recursive:true,force:true});}
 });
-test('actual queue receipt covers four native drafts, restart replay creates none and current source is revalidated',async()=>{
+test('actual queue receipt covers eligible native drafts, restart replay creates none and current source is revalidated',async()=>{
  const {dir,bytes}=await fixture();try{
   const pool=db(),cfg={dataDir:dir,publicOrigin:'https://publisher.example'};
   const social={providerCfg:{accounts:{tiktok:'t',pinterest:'p'},boardId:'board'}};
   // Fresh snapshot intentionally has no localized field; reviewed stored revision supplies it.
   const coordinator=new ImportedMediaCoordinator({pool,cfg,social,fresh:async()=>({...product,localized:undefined})});
   const receipt=await coordinator.receive(metadata(bytes),bytes);
-  assert.equal(receipt.posts.length,4);assert.equal(pool.posts.size,4);assert.equal(receipt.publication_confirmed,false);
+  assert.equal(receipt.posts.length,3);assert.equal(pool.posts.size,3);assert.equal(receipt.publication_confirmed,false);
   for(const row of pool.posts.values()){assert.equal(row.status,'draft_queued');assert.equal(row.payload.requiresVisualReview,true);}
   const replay=await new ImportedMediaCoordinator({pool,cfg,social,fresh:async()=>{throw Error('Replay must not recreate');}}).receive(metadata(bytes),bytes);
-  assert.equal(replay.idempotentReplay,true);assert.deepEqual(replay.posts,receipt.posts);assert.equal(pool.posts.size,4);
+  assert.equal(replay.idempotentReplay,true);assert.deepEqual(replay.posts,receipt.posts);assert.equal(pool.posts.size,3);
   assert.equal(pool.sql.some(q=>/supersed|approved_by/.test(q)),false);
  }finally{await rm(dir,{recursive:true,force:true});}
 });
@@ -80,7 +80,7 @@ test('changed source never gets queued and checksum/product reassignment is refu
  }finally{await rm(dir,{recursive:true,force:true});}
 });
 test('imported approval binds exact visual SHA and revision; TikTok keeps its independent consent gate',()=>{
- const meta=metadata(Buffer.from('x')),asset={format:'image',imageURLs:['https://publisher.example/marketing-assets/'+'a'.repeat(64)+'.jpg'],videoURL:null};
+ const meta=metadata(Buffer.from('x')),asset={format:'reels',imageURLs:[],videoURL:'https://publisher.example/marketing-assets/'+'a'.repeat(64)+'.mp4'};
  const payload=importedPost(product,'tiktok',asset,{},meta,{}),j={status:'draft_queued',channel:'tiktok',revision:'payload-r',payload};
  assert.throws(()=>validateImportedReview(j,{reviewer:'owner'}),{code:'IMPORTED_VISUAL_REVIEW_REQUIRED'});
  const body={reviewer:'owner',expectedRevision:'payload-r',assetSha256:meta.sha256,content_preview_confirmed:true};
