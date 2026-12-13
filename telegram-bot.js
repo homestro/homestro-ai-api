@@ -4,14 +4,23 @@ const MAX_MESSAGE_LENGTH=3900;
 const clean=value=>String(value||'').replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim();
 
 async function telegramApi(token,method,payload) {
-  const response=await fetch('https://api.telegram.org/bot'+token+'/'+method,{
-    method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
-    body:new URLSearchParams(Object.entries(payload||{}).map(([k,v])=>[k,typeof v==='string'?v:JSON.stringify(v)])),
-    signal:AbortSignal.timeout(15000),redirect:'error'
-  });
-  let data;try{data=await response.json();}catch{throw new Error('TELEGRAM_INVALID_RESPONSE');}
-  if(!response.ok||data.ok!==true)throw new Error('TELEGRAM_API_REJECTED');
-  return data.result;
+  const body=new URLSearchParams(Object.entries(payload||{}).map(([k,v])=>[k,typeof v==='string'?v:JSON.stringify(v)]));
+  let lastError;
+  for(let attempt=1;attempt<=3;attempt++) {
+    try {
+      const response=await fetch('https://api.telegram.org/bot'+token+'/'+method,{
+        method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
+        body,signal:AbortSignal.timeout(15000),redirect:'error'
+      });
+      let data;try{data=await response.json();}catch{throw new Error('TELEGRAM_INVALID_RESPONSE');}
+      if(!response.ok||data.ok!==true)throw new Error('TELEGRAM_API_REJECTED');
+      return data.result;
+    } catch(error) {
+      lastError=error;
+      if(attempt<3) await new Promise(resolve=>setTimeout(resolve,350*attempt));
+    }
+  }
+  throw new Error(String(lastError?.message||'TELEGRAM_API_UNAVAILABLE').includes('fetch')?'TELEGRAM_NETWORK_UNAVAILABLE':String(lastError?.message||'TELEGRAM_API_FAILED'));
 }
 
 function statusText(status={}) {
@@ -24,6 +33,13 @@ function statusText(status={}) {
     'Letzter Zyklus: '+(status.lastCycleStatus||'unbekannt'),
     'Zeitpunkt: '+(status.lastCycleAt||'unbekannt'),
     'Letztes Produkt: '+(status.lastPublishedProduct||'keine bestätigte Angabe'),
+    '',
+    'MS HANDWERK & SERVICE',
+    'Tagespipeline: '+(status.msHandwerk?.enabled?'AKTIV':'DEAKTIVIERT'),
+    'Letzter Lauf: '+(status.msHandwerk?.lastCycle?.cycleStatus||status.msHandwerk?.lastCycle?.status||'kein bestätigter Lauf'),
+    'Social Publishing: '+(status.msHandwerk?.lastCycle?.social?.published?'verifiziert veröffentlicht':'nicht als veröffentlicht bestätigt'),
+    'Fehlende Voraussetzungen: '+((status.msHandwerk?.social?.blockers||[]).join(', ')||'keine gemeldeten Blocker'),
+    '',
     'Bezahlte Werbung: '+(locked?'GESPERRT · 0 €':'NICHT FREIGEGEBEN'),
     'Hinweis: Dieser Bot erstellt Vorschläge. Er aktiviert keine bezahlten Kampagnen.'
   ].join('\n');
@@ -85,7 +101,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct}={}) {
       return;
     }
     const chatId=String(message.chat.id),text=message.text.trim();
-    const commandForLog=text.split(/\\s+/)[0].split('@')[0].toLowerCase();
+    const commandForLog=text.split(/\s+/)[0].split('@')[0].toLowerCase();
     const chatAuthorized=!configuredChat||chatId===configuredChat;
     console.log('[telegram] MESSAGE_RECEIVED '+JSON.stringify({command:commandForLog,chatAuthorized,textLength:text.length}));
     void (async()=>{
@@ -107,6 +123,13 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct}={}) {
         const status=await getStatus?.()||{};
         await send(chatId,statusText(status));
         return;
+      }
+      let aiPrompt=text.slice(0,3000);
+      if(command==='/reklama') {
+        if(!argument){await send(chatId,'Verwendung: /reklama <Produkt oder Dienstleistung>. Beispiel: /reklama Lenovo Erazer XP6 oder /reklama Möbelmontage in Kempten');return;}
+        const product=await findProduct?.(argument).catch(()=>null);
+        if(product) { await send(chatId,adDraft(product)); return; }
+        aiPrompt='Erstelle vollständige deutsche Werbeentwürfe für Facebook, Google Unternehmensprofil/Google Ads und TikTok. Thema: '+argument+'. Wenn es um MS Handwerk & Service geht: Kempten und Umgebung, Kontakt 0176 36336476, Leistungen ausschließlich: Streicharbeiten, Türen und Rahmen lackieren, Spachtelarbeiten, Schleifen und Vorbereitung, Verputzarbeiten, Ausbesserungen, Tapezierarbeiten, Kleinreparaturen, Laminat/Vinyl, Sockelleisten, Boden- und Fliesenreparaturen, Silikonfugen, Möbelaufbau, Terrassenreinigung/-verlegung, Haus- und Wohnungsrenovierungen. Verwende niemals den Begriff Malerarbeiten. Keine erfundenen Bewertungen, Preise oder Garantien. Je Kanal Hook, Haupttext, CTA; bei TikTok zusätzlich kurze Videoidee. Nur Entwürfe, nichts veröffentlichen und keine bezahlte Kampagne aktivieren.';
       }
       if(command==='/werbung'||command==='/facebook'||command==='/google'||command==='/tiktok') {
         if(!argument){await send(chatId,'Bitte Produktnamen oder Shopify-URL ergänzen. Beispiel: /werbung Lenovo Erazer XP6');return;}
@@ -130,8 +153,8 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct}={}) {
               temperature:0.3,
               max_tokens:500,
               messages:[
-                {role:'system',content:'Du bist der Telegram-Assistent für Homestro und MS Handwerk & Service. Antworte knapp, praktisch und in der Sprache des Nutzers. Hilf bei Statusfragen, Marketing-Ideen und Textentwürfen. Behaupte niemals, dass eine Anzeige veröffentlicht, ein Auftrag gewonnen oder ein Verkauf erzielt wurde, wenn dies nicht verifiziert ist. Du darfst nur organische Entwürfe vorbereiten. Bezahlte Werbung bleibt gesperrt und darf niemals aktiviert werden. Wenn nach aktuellen Geschäftszahlen gefragt wird, verweise auf /report und erfinde keine Zahlen.'},
-                {role:'user',content:text.slice(0,3000)}
+                {role:'system',content:'Du bist der persönliche Marketing-Assistent für Homestro und MS Handwerk & Service. Antworte natürlich, knapp und in der Sprache der Nachricht (Deutsch oder Tschechisch). Gewöhnliche Nachrichten sind Fragen/Aufgaben, keine unbekannten Befehle. Erstelle konkrete Texte und Briefings für Facebook, Google und TikTok. Bei MS Handwerk & Service: Kempten und Umgebung, Telefon 0176 36336476; erlaubte Leistungen: Streicharbeiten, Türen und Rahmen lackieren, Spachtelarbeiten, Schleifen und Vorbereitung, Verputzarbeiten, Ausbesserungen, Tapezierarbeiten, Kleinreparaturen, Laminat/Vinyl, Sockelleisten, Boden- und Fliesenreparaturen, Silikonfugen, Möbelaufbau, Terrassenreinigung/-verlegung, Haus- und Wohnungsrenovierungen. Verwende niemals den Begriff Malerarbeiten. Keine erfundenen Preise, Bewertungen, Verkäufe oder Resultate. Bezahlte Werbung bleibt gesperrt. Nur Entwürfe erstellen, niemals veröffentlichen oder Budget aktivieren. Aktuelle Geschäftszahlen nur nennen, wenn sie im Bericht geliefert werden.'},
+                {role:'user',content:aiPrompt}
               ]
             }),
             signal:AbortSignal.timeout(20000)
@@ -142,10 +165,10 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct}={}) {
           await send(chatId,String(answer).slice(0,MAX_MESSAGE_LENGTH));
         } catch(error) {
           console.warn('[telegram] AI_REPLY_FAILED '+String(error?.message||'AI_REPLY_FAILED'));
-          await send(chatId,'Zprávu jsem přijal, ale AI odpověď se teď nepodařila. Zkus /help nebo /status.');
+          await send(chatId,'AI teď zprávu nemůže zpracovat: ověření OpenAI selhalo. Railway hlásí OPENAI_KEY_PREFLIGHT_FAILED status=401. Volné AI odpovědi a /reklama vyžadují platný OPENAI_API_KEY.');
         }
       } else {
-        await send(chatId,'Zprávu jsem přijal. AI odpovědi nejsou aktivní, protože v této službě není nastaven OPENAI_API_KEY. Použij /help nebo /status.');
+        await send(chatId,'AI odpovědi nejsou aktivní: v této službě chybí OPENAI_API_KEY.');
       }
     })().catch(error=>console.warn('[telegram] COMMAND_FAILED '+String(error?.message||'COMMAND_FAILED')));
   });
