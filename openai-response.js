@@ -19,7 +19,7 @@ function extractOpenAiResponseText(response, { httpStatus } = {}) {
   for (const item of Array.isArray(response?.output) ? response.output : []) {
     if (item?.type !== 'message' || item?.role !== 'assistant' || !Array.isArray(item.content)) continue;
     for (const part of item.content) {
-      if (!['output_text', 'text'].includes(part?.type) || typeof part.text !== 'string' || !part.text.trim()) continue;
+      if (!['output_text', 'text'].includes(part?.type) || typeof part?.text !== 'string' || !part.text.trim()) continue;
       texts.push(part.text.trim());
     }
   }
