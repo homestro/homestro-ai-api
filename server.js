@@ -35,7 +35,7 @@ const {syncGoogleMerchant}=require('./gmc-sync');
 const {syncMetaCatalog}=require('./meta-catalog-sync');
 const {registerShopOptimizer}=require('./shop-optimizer');
 const {registerShopifyCustomerChat}=require('./shopify-customer-chat');
-const {registerTelegramBot}=require('./telegram-bot');
+const {registerTelegramBot}=require('./telegram-bot');\nconst {generateBanner}=require('./banner-generator');\nconst {publishOrganicImageDraft}=require('./meta-organic');
 const cors=require('cors');
 const crypto=require('crypto');
 const {getProductRules,validateProductEconomics}=require('./homestro-rules');
@@ -52,7 +52,7 @@ const {normalizeOptionName,normalizeVariantValue,priceForCost,categoryKey,varian
 const app=express();
 const PORT=Number(process.env.PORT||8080);
 app.use(cors({origin:true}));
-app.use(express.json({limit:'4mb',verify:(req,_res,buf)=>{req.rawBody=Buffer.from(buf);}}));
+app.use(express.json({limit:'4mb',verify:(req,_res,buf)=>{req.rawBody=Buffer.from(buf);}}));\nconst bannerAssetDir=process.env.BANNER_ASSET_DIR||'/tmp/homestro-banner-assets';\napp.use('/banner-assets',express.static(bannerAssetDir,{fallthrough:false,immutable:true,maxAge:'1h'}));
 function cfg(){const domain=String(process.env.SHOPIFY_STORE_DOMAIN||'').trim().replace(/^https?:\/\//,'').replace(/\/$/,'');return{domain,token:String(process.env.SHOPIFY_ACCESS_TOKEN||'').trim(),clientId:String(process.env.SHOPIFY_CLIENT_ID||'').trim(),clientSecret:String(process.env.SHOPIFY_CLIENT_SECRET||'').trim()};}
 let cached={token:'',expires:0};
 async function getClientToken(){const c=cfg();if(!c.domain)throw Object.assign(new Error('Shopify is not configured.'),{status:503});if(cached.token&&Date.now()<cached.expires-60000)return cached.token;const direct=String(process.env.SHOPIFY_ACCESS_TOKEN||process.env.SHOPIFY_ADMIN_API_ACCESS_TOKEN||'').trim();if(direct)return direct;if(!c.clientId||!c.clientSecret)throw Object.assign(new Error('Shopify credentials are not configured.'),{status:503});const body=new URLSearchParams({client_id:c.clientId,client_secret:c.clientSecret,grant_type:'client_credentials'});const r=await fetch(`https://${c.domain}/admin/oauth/access_token`,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded','Accept':'application/json'},body});const text=await r.text();let d={};try{d=JSON.parse(text);}catch{throw Object.assign(new Error(`Shopify token endpoint returned HTTP ${r.status} instead of JSON (content-type: ${r.headers.get('content-type')||'unknown'}). Check Shopify app credentials/installation.`),{status:502});}if(!r.ok||!d.access_token)throw Object.assign(new Error(d.error_description||d.error||`Shopify token request failed (HTTP ${r.status})`),{status:502});cached={token:d.access_token,expires:Date.now()+Number(d.expires_in||86400)*1000};return cached.token;}
@@ -1943,7 +1943,7 @@ void Promise.resolve(registerTelegramBot(app,{
   const tail=raw.includes(marker)?raw.split(marker)[1]:'';
   const handle=tail.split('?')[0].split('#')[0].split('/')[0];
   const search=handle?'handle:'+handle:'title:'+raw.replaceAll('"',' ').replaceAll('\\',' ').trim();
-  const data=await shopifyGraphQL('query TelegramProductSearch($query:String!){products(first:10,query:$query){nodes{id title handle status onlineStoreUrl variants(first:30){nodes{price inventoryQuantity}}}}}',{query:search});
+  const data=await shopifyGraphQL('query TelegramProductSearch($query:String!){products(first:10,query:$query){nodes{id title handle status onlineStoreUrl featuredImage{url altText} variants(first:30){nodes{price inventoryQuantity}}}}}',{query:search});
   const products=data?.products?.nodes||[];
   return products.find(p=>p.status==='ACTIVE'&&p.onlineStoreUrl&&
     (p.variants?.nodes||[]).some(v=>Number(v.inventoryQuantity)>0))||null;
