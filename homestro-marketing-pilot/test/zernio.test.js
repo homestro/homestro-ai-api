@@ -4,7 +4,7 @@ import {ZernioOrganic} from '../modules/zernio.js';
 
 const id='a'.repeat(24),remoteId='b'.repeat(24),origin='https://pilot.example';
 const cfg={apiKey:'test-secret',accounts:{tiktok:id,pinterest:id},publicOrigin:origin,shopOrigin:'https://homestro.de',boardIds:['123'],publishingEnabled:true};
-const job=()=>({id:'pilot-1',product_id:'shopify-1',channel:'tiktok',status:'publishing',approved_by:'owner',approved_at:'2026-10-09T20:00:00Z',payload:{format:'reels',caption:'Produktbeschreibung',title:'Produkt',productURL:'https://homestro.de/products/product',adSpendEUR:0,videoURL:`${origin}/marketing-assets/${'c'.repeat(64)}.mp4`,imageURLs:[],tiktokSettings:{content_preview_confirmed:true,express_consent_given:true,privacy_level:'PUBLIC_TO_EVERYONE',allow_comment:false}}});
+const job=()=>({id:'pilot-1',product_id:'shopify-1',channel:'tiktok',status:'publishing',approved_by:'owner',approved_at:'2026-10-09T20:00:00Z',payload:{format:'reels',caption:'Produktbeschreibung',title:'Produkt',productURL:'https://homestro.de/products/product',adSpendEUR:0,videoURL:`${origin}/marketing-assets/${'c'.repeat(64)}.mp4`,imageURLs:[],tiktokSettings:{content_preview_confirmed:true,express_consent_given:true,privacy_level:'PUBLIC_TO_EVERYONE',allow_comment:false,allow_duet:false,allow_stitch:false}}});
 const response=(body,status=200)=>({ok:status>=200&&status<300,status,json:async()=>body});
 
 test('Zernio errors expose only operation and HTTP status, never provider body text',async()=>{
