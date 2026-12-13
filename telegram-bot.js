@@ -96,7 +96,7 @@ function adDraft(product) {
   ].join('\n');
 }
 
-function registerTelegramBot(app,{env=process.env,getStatus,findProduct}={}) {
+function registerTelegramBot(app,{env=process.env,getStatus,findProduct,generateBanner,publishBanner}={}) {\n  const pendingBanners=new Map();
   const token=String(env.TELEGRAM_BOT_TOKEN||'').trim();
   const secret=String(env.TELEGRAM_WEBHOOK_SECRET||'').trim();
   const configuredChat=String(env.TELEGRAM_CHAT_ID||'').trim();
@@ -107,7 +107,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct}={}) {
     return false;
   }
   const webhookUrl='https://'+host+'/webhooks/telegram';
-  const send=async(chatId,text)=>{
+  const sendPhoto=async(chatId,photo,caption,replyMarkup)=>{\n    const form=new FormData();\n    form.append('chat_id',String(chatId));\n    form.append('photo',new Blob([photo],{type:'image/png'}),'homestro-banner.png');\n    form.append('caption',String(caption||'').slice(0,1000));\n    if(replyMarkup)form.append('reply_markup',JSON.stringify(replyMarkup));\n    const response=await fetch('https://api.telegram.org/bot'+token+'/sendPhoto',{method:'POST',body:form,signal:AbortSignal.timeout(60000)});\n    const data=await response.json();\n    if(!response.ok||data.ok!==true)throw new Error('TELEGRAM_SEND_PHOTO_FAILED');\n    return data.result;\n  };\n  const send=async(chatId,text)=>{
     const value=String(text||'').slice(0,MAX_MESSAGE_LENGTH);
     try{await telegramApi(token,'sendMessage',{chat_id:String(chatId),text:value,disable_web_page_preview:true});
       console.log('[telegram] SEND_OK '+JSON.stringify({length:value.length}));
@@ -144,6 +144,34 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct}={}) {
       if(command==='/status'||command==='/report') {
         const status=await getStatus?.()||{};
         await send(chatId,statusText(status));
+        return;
+      }
+      if(command==='/banner') {
+        if(!argument){await send(chatId,'Verwendung: /banner Produktname oder Shopify-URL');return;}
+        if(typeof generateBanner!=='function'){await send(chatId,'Banner-Generator ist in diesem Deployment nicht verfügbar.');return;}
+        const product=await findProduct?.(argument);
+        if(!product){await send(chatId,'Kein aktives, verfügbares Shopify-Produkt mit Hauptbild gefunden. Bitte genauen Titel oder homestro.de/products/... senden.');return;}
+        if(!product.featuredImage?.url){await send(chatId,'Für dieses Produkt fehlt ein Shopify-Hauptbild. Keine Generierung gestartet.');return;}
+        const id=require('node:crypto').randomUUID().replace(/-/g,'').slice(0,12);
+        pendingBanners.set(id,{product,createdAt:Date.now(),confirmed:false});
+        const tariff='OpenAI GPT-Image-2.5-Sunburst: $4 je 1 Mio. Bild-Eingabetokens und $15 je 1 Mio. Bild-Ausgabetokens; Texteingabe $2,50 je 1 Mio. Tokens. Der exakte Gesamtpreis ist variabel und hängt von der tatsächlichen Tokenmenge ab.';
+        await send(chatId,'BANNER-VORSCHAU / KOSTENFREIGABE\\nProdukt: '+product.title+'\\nPreis im Shop: ab '+Number(product.variants.nodes.find(v=>Number(v.price)>0)?.price||0).toLocaleString('de-DE',{style:'currency',currency:'EUR'})+'\\nHauptbild: vorhanden\\n\\n'+tariff+'\\n\\nEs wird noch kein Bild generiert. Wenn du die variablen API-Kosten akzeptierst, sende: /banner_confirm '+id);
+        return;
+      }
+      if(command==='/banner_confirm') {
+        const id=argument.trim(),item=pendingBanners.get(id);
+        if(!item||Date.now()-item.createdAt>30*60*1000){pendingBanners.delete(id);await send(chatId,'Banner-Freigabe nicht gefunden oder abgelaufen. Bitte /banner erneut senden.');return;}
+        if(item.generating){await send(chatId,'Die Bildgenerierung läuft bereits.');return;}
+        item.generating=true;
+        try{
+          const result=await generateBanner({product:item.product});
+          item.generating=false;item.confirmed=true;item.assetUrl=result.assetUrl;item.buffer=result.buffer;
+          item.caption=result.headline+'\\n'+result.subtitle+'\\nab '+result.price+' € | homestro.de';
+          await sendPhoto(chatId,result.buffer,item.caption,{inline_keyboard:[[
+            {text:'Schváleno – publikovat na FB/IG',callback_data:'banner_publish:'+id},
+            {text:'Vygenerovat znovu',callback_data:'banner_retry:'+id}
+          ]]});
+        }catch(error){item.generating=false;console.warn('[telegram] BANNER_GENERATION_FAILED '+String(error?.message||'FAILED'));await send(chatId,'Banner se nepodařilo vytvořit: '+String(error?.message||'IMAGE_GENERATION_FAILED')+'. Žádný příspěvek nebyl publikován.');}
         return;
       }
       let aiPrompt=text.slice(0,3000);
@@ -198,7 +226,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct}={}) {
       }
     })().catch(error=>console.warn('[telegram] COMMAND_FAILED '+String(error?.message||'COMMAND_FAILED')));
   });
-  void telegramApi(token,'setWebhook',{url:webhookUrl,secret_token:secret,allowed_updates:['message']})
+  void telegramApi(token,'setWebhook',{url:webhookUrl,secret_token:secret,allowed_updates:['message','callback_query']})
     .then(()=>console.log('[telegram] WEBHOOK_REGISTERED '+JSON.stringify({url:webhookUrl,chatRestrictionConfigured:Boolean(configuredChat)})))
     .catch(error=>console.warn('[telegram] WEBHOOK_SETUP_FAILED '+String(error?.message||'SET_WEBHOOK_FAILED')));
   return true;
