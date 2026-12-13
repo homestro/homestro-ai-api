@@ -1243,21 +1243,7 @@ async function processExistingDraftProduct(productId,token){ const d=await shopi
  finalTags.push(complete?'homestro-ai-complete':'homestro-ai-qa-pending');
  const cleanFinal=finalTags.filter(t=>(complete?t!=='homestro-ai-qa-pending':t!=='homestro-ai-complete')&&(contentComplete?t!=='homestro-ai-content-pending':t!=='homestro-ai-content-complete'));
  await setProductTags(productId,[...new Set(cleanFinal)],token);
- let activated=false;
- // Go live only after the complete QA passes, verified landed costs prove every
- // variant clears the margin rules, all existing images pass, and the product
- // is still a non-rejected DRAFT at the moment of mutation.
- if(complete&&imagesVerified&&!existingTags.includes('homestro-ai-rejected')){
-  const safety=(await shopifyGraphQL('query($id:ID!){product(id:$id){id status tags}}',{id:productId},token)).product;
-  assertDraftProduct(safety);
-  if(!(safety.tags||[]).map(String).includes('homestro-ai-rejected')){
-   const live=await shopifyGraphQL('mutation($input:ProductInput!){productUpdate(input:$input){product{id status}userErrors{field message}}}',{input:{id:productId,status:'ACTIVE'}},token);
-   const activationErrors=live.productUpdate?.userErrors||[];
-   if(activationErrors.length)throw new Error('Shopify activation failed: '+activationErrors.map(e=>e.message).join('; '));
-   activated=String(live.productUpdate?.product?.status||'')==='ACTIVE';
-   console.log('DRAFT AUTOPILOT ACTIVATION',productId,'status='+String(live.productUpdate?.product?.status||'unknown'),'marginPolicy=owner-confirmed-DSers-3x','imagesAndTextVerified=true');
-  }
- }
+ const activated=false; // Publication is a separate, explicit workflow; this processor only prepares DRAFT products.
  const pendingChecks=[...new Set(contentQA.pendingReasons)];
  void marketingPilot.processProduct(productId).catch(()=>console.warn('[organic-pilot-v2] isolated pipeline hook failure'));
  if(pendingChecks.length)console.log('EXISTING_DRAFT_QA_PENDING',productId,'reason='+(supplierState.reason||landedEvidence.reason||'qa-incomplete'),'pendingChecks='+pendingChecks.join(','));
