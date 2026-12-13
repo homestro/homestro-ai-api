@@ -140,10 +140,14 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,generate
         const item=pendingBanners.get(id);
         if(!item){await send(callbackChatId,'Dieser Banner-Entwurf ist abgelaufen. Bitte /banner erneut senden.');return;}
         if(action==='banner_publish'){
+          if(item.publishing){await send(callbackChatId,'Dieser Banner wird bereits veröffentlicht.');return;}
+          item.publishing=true;
           if(typeof publishBanner!=='function'){await send(callbackChatId,'Meta-Bildveröffentlichung ist in diesem Deployment nicht verfügbar.');return;}
+          try{
           const result=await publishBanner({assetUrl:item.assetUrl,caption:item.caption,product:item.product});
           await send(callbackChatId,'Meta-Veröffentlichung: '+JSON.stringify(result));
-          pendingBanners.delete(id);return;
+            pendingBanners.delete(id);return;
+          }catch(error){item.publishing=false;throw error;}
         }
         if(action==='banner_retry'){
           item.createdAt=Date.now();
@@ -173,7 +177,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,generate
       const command=text.split(/\s+/)[0].split('@')[0].toLowerCase();
       const splitAt=text.indexOf(' '),argument=splitAt<0?'':text.slice(splitAt+1).trim();
       if(['/start','/help'].includes(command)) {
-        await send(chatId,'Homestro + MS Handwerk Steuerung\n/report – Status Homestro und MS Handwerk\n/reklama Thema oder Produkt – Werbeentwürfe Facebook, Google und TikTok\n/werbung Produktname oder Shopify-URL – Homestro-Produktentwürfe\n/status – Pilotstatus\n\nNormale Nachrichten kannst du auf Deutsch oder Tschechisch schreiben. Bezahlte Kampagnen bleiben gesperrt.');
+        await send(chatId,'Homestro + MS Handwerk Steuerung\n/report – Status Homestro und MS Handwerk\n/reklama Thema oder Produkt – Werbeentwürfe Facebook, Google und TikTok\n/werbung Produktname oder Shopify-URL – Homestro-Produktentwürfe\n/banner Produktname oder Shopify-URL – Banner mit Kostenfreigabe\n/banner_confirm ID – kostenpflichtige Bildgenerierung starten\n/status – Pilotstatus\n\nNormale Nachrichten kannst du auf Deutsch oder Tschechisch schreiben. Bezahlte Anzeigen bleiben gesperrt.');
         return;
       }
       if(command==='/status'||command==='/report') {
