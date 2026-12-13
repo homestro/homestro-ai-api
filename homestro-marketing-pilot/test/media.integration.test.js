@@ -18,7 +18,7 @@ test('real FFmpeg: carousel creates cached JPEGs only; attached video creates ve
     const jpeg=await readFile(join(dir,'fixture.jpg')),mp4=await readFile(join(dir,'fixture.mp4'));
     globalThis.fetch=async url=>new Response(String(url).includes('.mp4')?mp4:jpeg,{status:200,headers:{'Content-Type':String(url).includes('.mp4')?'video/mp4':'image/jpeg'}});
     const renderer=new MediaRenderer({dataDir:dir,mediaHosts:['cdn.shopify.com'],publicOrigin:'https://pilot.example'});
-    const p={localized:{hook:'Mehr Übersicht in deinem Kühlschrank'},media:[
+    const p={title:'Küchen Organizer',localized:{title:'Küchen Organizer',description:'Für die tägliche Arbeit in der Küche',hook:'Mehr Übersicht in deiner Küche'},media:[
       {mediaContentType:'IMAGE',status:'READY',image:{url:'https://cdn.shopify.com/1.jpg'}},
       {mediaContentType:'IMAGE',status:'READY',image:{url:'https://cdn.shopify.com/2.jpg'}}]};
     const c=await renderer.render(p);
@@ -54,7 +54,7 @@ test('real local OCR prefers a plain product photograph over a text-heavy image 
     const urls=['https://cdn.shopify.com/text.jpg','https://cdn.shopify.com/plain.jpg'];
     const selected=await renderer.carousel(urls);assert.equal(selected.imageURLs.length,1);
     const plainOnly=await renderer.carousel([urls[1]]);assert.equal(selected.imageURLs[0],plainOnly.imageURLs[0]);
-    const assessments=(await readdir(join(dir,'assets'))).filter(x=>x.endsWith('.ocr-v1.json'));
+    const assessments=(await readdir(join(dir,'assets'))).filter(x=>x.endsWith('.ocr-v2.json'));
     assert.equal(assessments.length,2);assert.deepEqual(await renderer.carousel(urls),selected);assert.equal(downloads,2);
   }finally{globalThis.fetch=original;await rm(dir,{recursive:true,force:true});}
 });
