@@ -4,7 +4,7 @@ import {ZernioOrganic} from '../modules/zernio.js';
 
 const id='a'.repeat(24),remoteId='b'.repeat(24),origin='https://pilot.example';
 const cfg={apiKey:'test-secret',accounts:{tiktok:id,pinterest:id},publicOrigin:origin,shopOrigin:'https://homestro.de',boardIds:['123'],publishingEnabled:true};
-const job=()=>({id:'pilot-1',product_id:'shopify-1',channel:'tiktok',status:'publishing',approved_by:'owner',approved_at:'2026-10-09T20:00:00Z',payload:{format:'carousel',caption:'Produktbeschreibung',title:'Produkt',productURL:'https://homestro.de/products/product',adSpendEUR:0,imageURLs:[`${origin}/marketing-assets/${'c'.repeat(64)}.jpg`],tiktokSettings:{content_preview_confirmed:true,express_consent_given:true,privacy_level:'PUBLIC_TO_EVERYONE',allow_comment:false}}});
+const job=()=>({id:'pilot-1',product_id:'shopify-1',channel:'tiktok',status:'publishing',approved_by:'owner',approved_at:'2026-10-09T20:00:00Z',payload:{format:'reels',caption:'Produktbeschreibung',title:'Produkt',productURL:'https://homestro.de/products/product',adSpendEUR:0,videoURL:`${origin}/marketing-assets/${'c'.repeat(64)}.mp4`,imageURLs:[],tiktokSettings:{content_preview_confirmed:true,express_consent_given:true,privacy_level:'PUBLIC_TO_EVERYONE',allow_comment:false}}});
 const response=(body,status=200)=>({ok:status>=200&&status<300,status,json:async()=>body});
 
 test('Zernio errors expose only operation and HTTP status, never provider body text',async()=>{
@@ -23,9 +23,9 @@ test('organic allowlist blocks ad endpoints and a third account',async()=>{
   assert.throws(()=>new ZernioOrganic({...cfg,accounts:{...cfg.accounts,youtube:id}}),{code:'ZERNIO_ACCOUNT_CONFIG_INVALID'});
 });
 test('untrusted media and product destinations are rejected',()=>{
-  const api=new ZernioOrganic(cfg);const j=job();j.payload.imageURLs=['https://untrusted.example/photo.jpg'];
+  const api=new ZernioOrganic(cfg);const j=job();j.payload.videoURL='https://untrusted.example/video.mp4';
   assert.throws(()=>api.buildRequest(j),{code:'UNTRUSTED_PUBLISH_ASSET'});
-  const pin=job();pin.channel='pinterest';pin.payload.boardId='123';pin.payload.productURL='https://other.example/product';
+  const pin=job();pin.channel='pinterest';pin.payload.format='image';pin.payload.videoURL=null;pin.payload.imageURLs=[`${origin}/marketing-assets/${'c'.repeat(64)}.jpg`];pin.payload.boardId='123';pin.payload.productURL='https://other.example/product';
   assert.throws(()=>api.buildRequest(pin),{code:'INVALID_PRODUCT_URL'});
 });
 test('TikTok inbox delivery is never reported as public publication',()=>{
@@ -47,7 +47,7 @@ test('checkpoint precedes submission and an accepted post without URL stays pend
 });
 test('HTTP 207 failed platform does not count as publication',async()=>{
   const api=new ZernioOrganic(cfg,async url=>url.endsWith('/accounts')?response({accounts:[{_id:id,platform:'pinterest',isActive:true}]}):response({post:{_id:remoteId,platforms:[{platform:'pinterest',accountId:id,status:'failed'}]}},207));
-  const j=job();j.channel='pinterest';j.payload.boardId='123';
+  const j=job();j.channel='pinterest';j.payload.format='image';j.payload.videoURL=null;j.payload.imageURLs=[`${origin}/marketing-assets/${'c'.repeat(64)}.jpg`];j.payload.boardId='123';
   const state=await api.submit(j,async()=>{});assert.equal(state.status,'failed');assert.equal(state.permalink,null);
 });
 test('network timeout retains intent, emits uncertainty and does not automatically retry',async()=>{
