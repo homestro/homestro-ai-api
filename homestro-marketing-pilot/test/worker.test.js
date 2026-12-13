@@ -18,7 +18,8 @@ test('autonomy enforces the configured per-channel daily cap',async()=>{
   let selectionQuery,selectionParams;
   const client={query:async(sql,params)=>{
     if(String(sql).includes("SELECT count(*) FROM marketing_posts WHERE"))return {rows:[{count:0}]};
-    selectionQuery=String(sql);selectionParams=params;return {rows:[]};
+    if(String(sql).includes("SELECT s.* FROM marketing_posts s WHERE s.status='approved'")){selectionQuery=String(sql);selectionParams=params;}
+    return {rows:[],rowCount:0};
   }};
   const store={withWorkerLock:fn=>fn(client)};
   const worker=new Worker({store,cfg:{...cfg,autonomyEnabled:true,maxDailyPerChannel:3,excludedProductIds:[]},
@@ -103,7 +104,8 @@ test('daily quota uses immutable attempt time while uncertain same-product dupli
   }})},cfg:{...cfg,autonomyEnabled:true,maxDailyPerChannel:2},meta:{},freshSnapshot:async()=>null,isPublishingWindow:()=>true});
   await worker.tick();
   assert.match(queries[0],/COALESCE\(attempted_at,updated_at\)>now\(\)-interval '24 hours'/);
-  assert.match(queries[1],/COALESCE\(recent.attempted_at,recent.updated_at\)>now\(\)-interval '24 hours'/);
-  assert.match(queries[1],/old.status IN \('published','publishing','recovery_required'\)/);
-  assert.doesNotMatch(queries[1],/old.attempted_at/);
+  const selection=queries.find(sql=>sql.includes("SELECT s.* FROM marketing_posts s WHERE s.status='approved'"));
+  assert.ok(selection);assert.match(selection,/COALESCE\(recent_same.attempted_at,recent_same.updated_at\)>now\(\)-interval '24 hours'/);
+  assert.match(selection,/old.status IN \('published','publishing','recovery_required'\)/);
+  assert.doesNotMatch(selection,/old.attempted_at/);
 });
