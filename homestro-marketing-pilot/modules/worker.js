@@ -113,7 +113,7 @@ export class Worker {
               AND NOT (s.product_id=ANY($1::text[]))
               AND COALESCE(s.payload->>'importedMedia','false')<>'true'
               AND COALESCE(s.payload->>'format','') IN ('image','carousel') AND COALESCE(s.payload->>'videoURL','')=''
-              AND (cardinality($6::text[])=0 OR s.product_id=ANY($6::text[]))
+              AND s.product_id=ANY($6::text[])
               AND (SELECT count(*) FROM marketing_posts recent WHERE recent.channel=s.channel
                 AND ((recent.status='published' AND recent.published_at>now()-interval '24 hours')
                   OR (recent.status IN ('publishing','recovery_required') AND COALESCE(recent.attempted_at,recent.updated_at)>now()-interval '24 hours'))) < $2::int
