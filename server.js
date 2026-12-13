@@ -1944,8 +1944,8 @@ void Promise.resolve(registerTelegramBot(app,{
   const search=handle?'handle:'+handle:'title:'+raw.replaceAll('"',' ').replaceAll('\\',' ').trim();
   const data=await shopifyGraphQL('query TelegramProductSearch($query:String!){products(first:10,query:$query){nodes{id title handle status onlineStoreUrl variants(first:30){nodes{price inventoryQuantity}}}}}',{query:search});
   const products=data?.products?.nodes||[];
-  return products.find(p=>p.status==='ACTIVE'&&p.onlineStoreUrl)||
-    products.find(p=>p.status==='ACTIVE')||null;
+  return products.find(p=>p.status==='ACTIVE'&&p.onlineStoreUrl&&
+    (p.variants?.nodes||[]).some(v=>Number(v.inventoryQuantity)>0))||null;
  }
 })).catch(error=>console.warn('[telegram] INITIALIZATION_FAILED '+String(error?.message||'INIT_FAILED')));
 function logBrainFailure(error){
