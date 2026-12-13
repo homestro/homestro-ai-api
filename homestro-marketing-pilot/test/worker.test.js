@@ -106,6 +106,6 @@ test('daily quota uses immutable attempt time while uncertain same-product dupli
   assert.match(queries[0],/COALESCE\(attempted_at,updated_at\)>now\(\)-interval '24 hours'/);
   const selection=queries.find(sql=>sql.includes("SELECT s.* FROM marketing_posts s WHERE s.status='approved'"));
   assert.ok(selection);assert.match(selection,/COALESCE\(recent_same.attempted_at,recent_same.updated_at\)>now\(\)-interval '24 hours'/);
-  assert.match(selection,/old.status IN \('published','publishing','recovery_required'\)/);
+  assert.match(selection,/recent_same.status IN \('published','publishing','recovery_required'\)/);
   assert.doesNotMatch(selection,/old.attempted_at/);
 });
