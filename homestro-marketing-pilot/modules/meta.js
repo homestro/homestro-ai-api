@@ -88,7 +88,7 @@ export class MetaOrganic {
         body:form,signal:AbortSignal.timeout(120000),redirect:'error'});
       body=await response.json();
     } catch {fail('FB_BINARY_UPLOAD_TRANSPORT_FAILED');}
-    if(!response.ok||body?.error||!/^\\d+$/.test(String(body?.id||''))) {
+    if(!response.ok||body?.error||!/^\d+$/.test(String(body?.id||''))) {
       log('META_API_ERROR',{stage:'facebook_direct_binary_upload',httpStatus:response.status,metaError:metaErrorJSON(body)});
       if(body?.error?.code===190)await this.cfg.onCredentialError?.({metaCode:190},credentials);
       fail(body?.error?.code===190?'META_REAUTH_REQUIRED':'FB_BINARY_UPLOAD_FAILED');
