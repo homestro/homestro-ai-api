@@ -83,7 +83,8 @@ async def read_catalog_brain(*, env=None, client=None):
             generated = datetime.fromisoformat(value['generatedAt'].replace('Z', '+00:00'))
             if generated.tzinfo is None or not -60 <= (datetime.now(UTC) - generated).total_seconds() <= 900:
                 raise ValueError('STALE_CATALOG_BRAIN_REPORT')
-            if type(value.get('enabled')) is not bool or not isinstance(value.get('counts'), list):
+            if (type(value.get('enabled')) is not bool or type(value.get('catalog_read_enabled')) is not bool
+                    or type(value.get('worker_enabled')) is not bool or not isinstance(value.get('counts'), list)):
                 raise ValueError('INVALID_CATALOG_BRAIN_REPORT')
             if not isinstance(value.get('products', []), list) or len(value.get('products', [])) > 100:
                 raise ValueError('CATALOG_PRODUCT_PAGE_LIMIT')
@@ -105,7 +106,8 @@ async def read_catalog_brain(*, env=None, client=None):
                 raise ValueError('CATALOG_PAGINATION_UNCONFIRMED_OR_LIMIT')
             cursors.add(cursor)
             following = await page(cursor)
-            if following['enabled'] != body['enabled'] or following['counts'] != body['counts']:
+            if (following['enabled'] != body['enabled'] or following['catalog_read_enabled'] != body['catalog_read_enabled']
+                    or following['worker_enabled'] != body['worker_enabled'] or following['counts'] != body['counts']):
                 raise ValueError('CATALOG_CHANGED_DURING_PAGINATION')
             source_rows.extend(following.get('products', []))
             page_count += 1
@@ -154,8 +156,12 @@ async def read_catalog_brain(*, env=None, client=None):
             products.append({'product_id': product_id, 'revision': revision, 'source_url': target.geturl(),
                 'eligible': decision['eligible'], 'state': row.get('state'), 'receipts': receipts,
                 'last_attempt_at': row.get('last_attempt_at'), 'publication_confirmed': False})
-        return {'status': 'observed', 'enabled': body['enabled'], 'generated_at': body['generatedAt'],
-            'catalog_records': sum(row['count'] for row in counts), 'counts': counts, 'products': products,
+        count_by_state = {row['state']: row['count'] for row in counts}
+        return {'status': 'observed', 'enabled': body['enabled'],
+            'catalog_read_enabled': body['catalog_read_enabled'], 'worker_enabled': body['worker_enabled'],
+            'generated_at': body['generatedAt'], 'catalog_records': sum(row['count'] for row in counts),
+            'prepared_records': count_by_state.get('prepared', 0), 'due_records': count_by_state.get('due', 0),
+            'waiting_records': count_by_state.get('waiting', 0), 'counts': counts, 'products': products,
             'source_records_read': len(source_rows), 'pages_read': page_count, 'coverage_complete': coverage_complete,
             'publication_auto_approval_enabled': body.get('publicationAutoApprovalEnabled') if type(body.get('publicationAutoApprovalEnabled')) is bool else None,
             'publication_confirmed': False, 'evidence_level': 'catalog_work_ledger_not_platform_publication',
