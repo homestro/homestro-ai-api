@@ -228,6 +228,10 @@ export class MediaRenderer {
     if(excludedProduct(product))fail('PRODUCT_EXCLUDED_FROM_SOCIAL');
     const selected=extractMedia(product.media);
     if(!selected.videoURL && !selected.images.length) fail('NO_MARKETING_MEDIA');
+    // Reuse a verified Shopify video before considering AI generation. Never
+    // synthesize replacement narration or create a duplicate video for an asset
+    // that already exists in the product catalog.
+    if(selected.videoURL) return this.renderExistingVideo(product,selected);
     // Optional narration/video is attempted first. Provider/quota failures must
     // not disable an already usable organic photo post; real media faults remain visible.
     if(this.cfg.aiVideoEnabled) {
@@ -241,6 +245,39 @@ export class MediaRenderer {
     if(selected.images.length>=2) return this.renderImageReel(product,selected);
     if(selected.images.length===1) return this.carousel(selected.images,1);
     return {format:'skipped',videoURL:null,imageURLs:[],reason:'NO_VERIFIED_IMAGE_FALLBACK'};
+  }
+  async renderExistingVideo(product,selected) {
+    const dir=join(this.cfg.dataDir,'assets');await mkdir(dir,{recursive:true});
+    const key=hash({videoEngine:11,id:product.id,revision:product.revision||null,source:selected.videoURL,
+      frame:'blur-bg-full-uncropped-existing-shopify-video-v1'});
+    const output=join(dir,key+'.mp4');
+    try {await stat(output);await assertMetaReelSpec(output);return {format:'reels',videoURL:this.url(key),imageURLs:[],source:'shopify-video',voiceover:false,cached:true};} catch {}
+    const tmp=await mkdtemp(join(dir,'existing-video-'));
+    try {
+      const input=join(tmp,'source.mp4');
+      await downloadMedia(selected.videoURL,input,this.cfg.mediaHosts,this.cfg.fetchImpl||fetch);
+      const probe=JSON.parse(await run('/usr/bin/ffprobe',['-v','error','-show_streams','-show_format','-of','json',input]));
+      const video=probe.streams?.find(stream=>stream.codec_type==='video');
+      const duration=Number(probe.format?.duration);
+      if(!video||!Number.isFinite(duration)||duration<2||duration>180)fail('EXISTING_VIDEO_INVALID');
+      const hasAudio=probe.streams.some(stream=>stream.codec_type==='audio');
+      const args=['-hide_banner','-loglevel','error','-y','-i',input];
+      if(!hasAudio)args.push('-f','lavfi','-t',String(duration),'-i','anullsrc=channel_layout=stereo:sample_rate=44100');
+      args.push('-filter_complex',
+        '[0:v]split=2[bgsrc][fgsrc];'+
+        '[bgsrc]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=20:5[bg];'+
+        '[fgsrc]scale=960:1440:force_original_aspect_ratio=decrease,pad=960:1440:(ow-iw)/2:(oh-ih)/2:color=black@0[fg];'+
+        '[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1,fps=30,format=yuv420p[v]',
+        '-map','[v]','-map',hasAudio?'0:a:0':'1:a:0','-t',String(duration),
+        '-threads','1','-filter_threads','1','-filter_complex_threads','1',
+        '-c:v','libx264','-preset','fast','-crf','24','-pix_fmt','yuv420p','-color_range','tv',
+        '-c:a','aac','-ar','44100','-ac','2','-b:a','128k','-movflags','+faststart',join(tmp,'out.mp4'));
+      await encode(args,tmp,180000);
+      await assertMetaReelSpec(join(tmp,'out.mp4'));
+      await rename(join(tmp,'out.mp4'),output);
+      log('SHOPIFY_VIDEO_REUSED',{productId:product.id,videoURL:this.url(key),voiceover:false,duration});
+      return {format:'reels',videoURL:this.url(key),imageURLs:[],source:'shopify-video',voiceover:false,cached:false};
+    } finally {await rm(tmp,{recursive:true,force:true});}
   }
   async renderImageReel(product,selected) {
     const gallery=await this.carousel(selected.images,12);
