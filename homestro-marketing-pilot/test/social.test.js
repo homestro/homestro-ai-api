@@ -232,10 +232,10 @@ test('template changes preserve approved TikTok previews while preparing new Pin
 test('TikTok connection check uses an approved preview for dry-run and never submits a public post',async()=>{
   const j={...job(),channel:'tiktok',status:'approved'};
   const tiktokProduct={...source(),asset:{format:'reels',videoURL:'https://pilot.example/marketing-assets/'+ 'c'.repeat(64)+'.mp4',imageURLs:[]}};
-  j.payload={...prepareSocial(tiktokProduct,'tiktok',{...base,...providerCfg,accounts:{tiktok:'a'.repeat(24)}},
+  j.payload={...prepareSocial(tiktokProduct,'tiktok',{...base,...providerCfg,accounts:{tiktok:'a'.repeat(24)}}),
     productRevision:'rev',
     tiktokSettings:{content_preview_confirmed:true,express_consent_given:true,
-      privacy_level:'PUBLIC_TO_EVERYONE',allow_comment:false}};
+      privacy_level:'PUBLIC_TO_EVERYONE',allow_comment:false,allow_duet:false,allow_stitch:false}};
   let checked=null;
   const coordinator=new SocialCoordinator({
     pool:{query:async()=>({rows:[j]})},cfg:base,
