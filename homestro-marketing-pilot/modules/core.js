@@ -46,6 +46,7 @@ export function config(env=process.env) {
     token:env.META_PAGE_ACCESS_TOKEN||'', adminKey:env.PILOT_ADMIN_KEY||'',
     dataDir:env.PILOT_DATA_DIR||'/data/marketing',
     workerEnabled:envBool(env.PILOT_WORKER_ENABLED), publishingEnabled:envBool(env.PILOT_PUBLISH_ENABLED),
+     catalogReadEnabled:env.PILOT_CATALOG_READ_ENABLED===undefined?true:envBool(env.PILOT_CATALOG_READ_ENABLED),
     publishOnce:envBool(env.PILOT_PUBLISH_ONCE), syncOnce:envBool(env.PILOT_SYNC_ONCE),
     feedEnabled:envBool(env.PILOT_FEED_ENABLED),
     seoAutopublishEnabled:envBool(env.PILOT_SEO_AUTOPUBLISH_ENABLED),
