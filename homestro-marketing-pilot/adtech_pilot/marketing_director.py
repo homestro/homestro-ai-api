@@ -112,7 +112,9 @@ class MarketingDirector:
         consumers = {}
         try:
             checked = datetime.fromisoformat(str(catalog.get('generated_at', '')).replace('Z', '+00:00'))
-            fresh_catalog = (catalog.get('status') == 'observed' and catalog.get('enabled') is True
+            fresh_catalog = (catalog.get('status') == 'observed' and catalog.get('catalog_read_enabled') is True
+                             and type(catalog.get('catalog_records')) is int and catalog['catalog_records'] > 0
+                             and type(catalog.get('prepared_records')) is int and catalog['prepared_records'] > 0
                              and checked.tzinfo is not None and -60 <= (now - checked).total_seconds() <= 900)
         except (ValueError, TypeError):
             fresh_catalog = False
@@ -120,7 +122,8 @@ class MarketingDirector:
             for item in catalog.get('products', [])[:2000]:
                 try:
                     path = canonical(item['source_url'])
-                    if item.get('eligible') is True and item.get('revision') and item.get('product_id'):
+                    if (item.get('eligible') is True and item.get('state') == 'prepared'
+                            and item.get('revision') and item.get('product_id')):
                         consumers[path] = item
                 except (ValueError, TypeError, KeyError):
                     continue
@@ -207,7 +210,10 @@ class MarketingDirector:
                 'queue_is_not_publication': True, 'email_send_enabled': False,
                 'observed_organic_publisher': evidence.get('organic', {'status': 'not_observed'}),
                 'catalog_consumer_evidence': {'fresh': fresh_catalog, 'matched_product_count': len(consumers),
-                    'coverage_complete': catalog.get('coverage_complete') is True, 'pages_read': catalog.get('pages_read')},
+                    'coverage_complete': catalog.get('coverage_complete') is True, 'pages_read': catalog.get('pages_read'),
+                     'catalog_records': catalog.get('catalog_records', 0),
+                     'prepared_records': catalog.get('prepared_records', 0),
+                     'worker_enabled': catalog.get('worker_enabled')},
                 'search_channel_observations': evidence.get('search_channels', {}),
                 'cognitive_strategy': cognitive,
                 'sales_goals': evidence.get('sales_goals', {'status': 'not_observed'}),
