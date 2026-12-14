@@ -114,17 +114,17 @@ test('Facebook carousel is organic multi-photo feed post',async()=>{
   assert.equal(m.calls[0].body.published,'false');assert.equal(m.calls.at(-1).body.published,'true');
   assert.deepEqual(JSON.parse(m.calls.at(-1).body.attached_media),[{media_fbid:'11'},{media_fbid:'12'}]);
 });
-test('Facebook Reel finish precedes encoding completion check',async()=>{
+test('Facebook Reel uses verified local MP4 in a direct multipart upload',async()=>{
   const dir=await mkdtemp(join(tmpdir(),'homestro-meta-reel-test-'));
   try{
     const key='a'.repeat(64);await mkdir(join(dir,'assets'),{recursive:true});
     execFileSync('ffmpeg',['-hide_banner','-loglevel','error','-y','-f','lavfi','-i','color=c=blue:s=360x640:d=4',
       '-f','lavfi','-i','sine=frequency=440:duration=4','-c:v','libx264','-threads','1','-pix_fmt','yuv420p',
       '-c:a','aac','-movflags','+faststart',join(dir,'assets',key+'.mp4')]);
-    const m=mockAPI([{video_id:'11',upload_url:'https://rupload.facebook.com/video-upload/v26.0/11'},
-      {success:true},{status:{uploading_phase:{status:'complete'}}},{success:true},{status:{publishing_phase:{status:'complete'}}}]);
+    const m=mockAPI([{id:'11'}]);
     await new MetaOrganic({...cfg,dataDir:dir},m.fetcher).publish(job('facebook',{format:'reels',videoURL:`https://pilot.example/marketing-assets/${key}.mp4`,imageURLs:[]}),async()=>{});
-    assert.equal(m.calls[3].body.upload_phase,'finish');
+    assert.equal(m.calls.length,1);assert.match(m.calls[0].url,/graph-video\.facebook\.com\/.*\/\d+\/videos$/);
+    assert.equal(m.calls[0].method,'POST');assert.ok('source' in m.calls[0].body);
   }finally{await rm(dir,{recursive:true,force:true});}
 });
 test('ambiguous publication is not automatically repeated',async()=>{
