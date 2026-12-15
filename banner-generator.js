@@ -36,11 +36,11 @@ function headlineFor(title, template) {
   return 'Dein neues Lieblingsstück wartet!';
 }
 
-async function renderBanner(product, photo, template) {
+async function renderBanner(product, photo, template, photoMimeType='image/jpeg') {
   const title = clean(product.title).slice(0, 100);
   const price = priceFor(product);
   const headline = headlineFor(title, template);
-  const photoTag = 'data:image/png;base64,' + photo.toString('base64');
+  const photoTag = 'data:' + photoMimeType + ';base64,' + photo.toString('base64');
   let style = '';
   let content = '';
   if (template === 1) {
@@ -113,7 +113,7 @@ async function generateBanner({product, env=process.env, assetDir='/tmp/homestro
   if (!['image/jpeg','image/png','image/webp'].includes(type)) throw new Error('SHOPIFY_PRODUCT_IMAGE_UNSUPPORTED');
   const photo = Buffer.from(await source.arrayBuffer());
   if (!photo.length || photo.length > 20*1024*1024) throw new Error('SHOPIFY_PRODUCT_IMAGE_SIZE_INVALID');
-  const variants = await Promise.all([1,2,3].map(template=>renderBanner(product,photo,template)));
+  const variants = await Promise.all([1,2,3].map(template=>renderBanner(product,photo,template,type)));
   await fs.mkdir(assetDir,{recursive:true});
   const origin = String(env.JARVIS_PUBLIC_ORIGIN || 'https://homestro-ai-api-fixed-current-production.up.railway.app').replace(/\/$/,'');
   const saved = [];
