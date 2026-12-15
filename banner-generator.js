@@ -1,7 +1,5 @@
 'use strict';
 
-const fs = require('node:fs/promises');
-const path = require('node:path');
 const crypto = require('node:crypto');
 
 const MODEL = 'gpt-image-2.5-sunburst';
@@ -81,7 +79,7 @@ async function generateEditedVariant({product, sourceImage, sourceMimeType, temp
   return {buffer:Buffer.from(b64,'base64'), usage:data.usage || null, revisedPrompt:data?.data?.[0]?.revised_prompt || null};
 }
 
-async function generateBanner({product, env=process.env, assetDir='/tmp/homestro-banner-assets'}) {
+async function generateBanner({product, env=process.env}) {
   if (!product || product.status !== 'ACTIVE') throw new Error('BANNER_REQUIRES_ACTIVE_SHOPIFY_PRODUCT');
   const tags = Array.isArray(product.tags) ? product.tags.map(x => String(x).trim().toLowerCase()) : [];
   if (tags.includes('homestro-ai-rejected') || tags.includes('homestro-qa-rejected')) throw new Error('BANNER_PRODUCT_REJECTED');
@@ -94,8 +92,6 @@ async function generateBanner({product, env=process.env, assetDir='/tmp/homestro
   if (!['image/jpeg','image/png','image/webp'].includes(type)) throw new Error('SHOPIFY_PRODUCT_IMAGE_UNSUPPORTED');
   const photo = Buffer.from(await source.arrayBuffer());
   if (!photo.length || photo.length > 20*1024*1024) throw new Error('SHOPIFY_PRODUCT_IMAGE_SIZE_INVALID');
-  const assetDirResolved = path.resolve(assetDir);
-  await fs.mkdir(assetDirResolved,{recursive:true});
   const variants = [];
   // Deliberately sequential, one request per variant, no automatic retries.
   for (const template of [1,2,3]) {
@@ -103,7 +99,6 @@ async function generateBanner({product, env=process.env, assetDir='/tmp/homestro
     if (!edited.buffer.length) throw new Error('OPENAI_IMAGE_EDIT_EMPTY_BUFFER');
     const id = crypto.randomUUID().replace(/-/g,'');
     const filename = id + '.png';
-    await fs.writeFile(path.join(assetDirResolved,filename),edited.buffer,{mode:0o600,flag:'wx'});
     variants.push({
       id, filename, buffer:edited.buffer, template,
       headline:headlineFor(product.title,template),
