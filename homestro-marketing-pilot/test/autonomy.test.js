@@ -4,6 +4,13 @@ import {reviewedSource,publicationWindow,verifyHistory,approveReviewed,autoSelec
 import {carouselAssetKey} from '../modules/media.js';
 import {CatalogBrain} from '../modules/catalog-brain.js';
 
+test('approval reports and preserves the disabled policy gate without touching posts',async()=>{
+  let queried=false;
+  const result=await approveReviewed({pool:{query:async()=>{queried=true;return {rowCount:0,rows:[]};}}},{autonomyEnabled:false,autonomyPolicy:'',organicPublishProductIds:[]});
+  assert.equal(queried,false);
+  assert.deepEqual(result,{approved:0,skipped:true,reason:'POLICY_NOT_ENABLED'});
+});
+
 test('automatic preparation requires validated German content but not a separate price review',()=>{
   const good={rightsVerified:true,contentReviewed:true,priceReviewed:true,germanCopy:{language:'de'}};
   assert.equal(reviewedSource(good),true);
