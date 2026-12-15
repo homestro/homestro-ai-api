@@ -106,27 +106,30 @@ function adDraft(product) {
   const price=variant?.price?Number(variant.price).toLocaleString('de-DE',{style:'currency',currency:'EUR'}):'';
   const priceLine=price?' Ab '+price+'.':'';
   const fb='Neu bei Homestro: '+title+'.'+priceLine+'\nJetzt im Shop ansehen: '+url;
+  const instagram='Ein echtes Highlight für deinen Alltag: '+title+'.'+priceLine+'\nEntdecke das Produkt jetzt bei Homestro. Link im Shop: '+url+'\n#Homestro #Wohnen #Alltag';
   const googleHeadline=title.length<=30?title:title.slice(0,27).replace(/\s+\S*$/,'')+'…';
   const googleDescription=('Entdecke '+title+' bei Homestro. Details und Verfügbarkeit im Shop.').slice(0,90);
   const tiktok='Schon entdeckt? '+title+'.'+priceLine+'\nMehr erfahren: '+url;
   return [
     'WERBUNG-ENTWÜRFE · NICHT VERÖFFENTLICHT',
     '',
-    'Facebook',
+    'Facebook · DE',
     fb,
     '',
-    'Google Ads',
+    'Instagram · DE',
+    instagram,
+    '',
+    'Google Ads · DE',
     'Headline: '+googleHeadline,
     'Description: '+googleDescription,
     'Final URL: '+url,
     '',
-    'TikTok',
+    'TikTok · DE',
     tiktok,
     '',
-    'Alle drei Texte sind Entwürfe. Keine Anzeige und kein Budget wurde aktiviert.'
+    'Deutsche Werbetexte. Entwürfe בלבד – keine Anzeige und kein Budget wurde aktiviert.'
   ].join('\n');
 }
-
 function registerTelegramBot(app,{env=process.env,getStatus,findProduct,generateBanner,uploadSelectedBanner,bannerEstimateUSD=0.07}={}) {
   const pendingBanners=new Map();
   const token=String(env.TELEGRAM_BOT_TOKEN||'').trim();
@@ -150,16 +153,241 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,generate
     if(!response.ok||data.ok!==true)throw new Error('TELEGRAM_SEND_PHOTO_FAILED');
     return data.result;
   };
-  const send=async(chatId,text)=>{
+  const send=async(chatId,text,replyMarkup)=>{
     const value=String(text||'').slice(0,MAX_MESSAGE_LENGTH);
     try{
-      await telegramApi(token,'sendMessage',{chat_id:String(chatId),text:value,disable_web_page_preview:true});
-      console.log('[telegram] SEND_OK '+JSON.stringify({length:value.length}));
+      await telegramApi(token,'sendMessage',{chat_id:String(chatId),text:value,disable_web_page_preview:true,...(replyMarkup?{reply_markup:replyMarkup}:{})});
+      console.log('[telegram] SEND_OK '+JSON.stringify({length:value.length,keyboard:Boolean(replyMarkup)}));
       return true;
     } catch(error) {
       console.warn('[telegram] SEND_FAILED '+String(error?.message||'SEND_FAILED'));
       return false;
     }
+  };
+  const startBannerPreview=async(chatId,term,knownProduct=null)=>{
+    if(typeof generateBanner!=='function'){await send(chatId,'Banner-Generator ist in diesem Deployment nicht verfügbar.');return false;}
+    const product=knownProduct||await findProduct?.(term);
+    if(!product){await send(chatId,'Kein passendes aktives Shopify-Produkt mit verfügbarem Bestand und Hauptbild gefunden. Produkte mit homestro-ai-rejected oder homestro-qa-rejected bleiben gesperrt.');return false;}
+    const tags=(product.tags||[]).map(t=>String(t).trim().toLowerCase());
+    if(tags.includes('homestro-ai-rejected')||tags.includes('homestro-qa-rejected')){await send(chatId,'BLOCKIERT: Dieses Produkt trägt homestro-ai-rejected und darf nicht beworben werden.');return false;}
+    if(!product.featuredImage?.url){await send(chatId,'Für dieses Produkt fehlt ein Shopify-Hauptbild. Keine Banner erstellt.');return false;}
+    const id=require('node:crypto').randomUUID().replace(/-/g,'').slice(0,12);
+    pendingBanners.set(id,{product,createdAt:Date.now(),confirmed:false,generationAttempted:false});
+    const estimate=Number(bannerEstimateUSD);
+    await send(chatId,'FOTOREALISTISCHE KI-BANNER – KOSTENPRÜFUNG\\nProdukt: '+product.title+'\\nShoppreis: ab '+Number(product.variants.nodes.find(v=>Number(v.price)>0)?.price||0).toLocaleString('de-DE',{style:'currency',currency:'EUR'})+'\\nShopify-Hauptfoto: verifiziert\\nModell: gpt-image-2.5-sunburst · medium · 1024×1024\\n\\nGeschätzte API-Kosten für 3 Varianten: ca. 
+  app.post('/webhooks/telegram',async(req,res)=>{
+    if(req.get('x-telegram-bot-api-secret-token')!==secret)return res.sendStatus(401);
+    const message=req.body?.message;
+    res.sendStatus(200);
+    const callback=req.body?.callback_query;
+    if(callback?.message?.chat?.id&&typeof callback.data==='string'){
+      const callbackChatId=String(callback.message.chat.id),data=callback.data;
+      void (async()=>{
+        if(configuredChat&&callbackChatId!==configuredChat)return;
+        await telegramApi(token,'answerCallbackQuery',{callback_query_id:callback.id});
+        const [action,id,indexText]=data.split(':');
+        const item=pendingBanners.get(id);
+        if(!item){await send(callbackChatId,'Dieser Banner-Entwurf ist abgelaufen. Bitte /banner erneut senden.');return;}
+        if(action==='banner_select'){
+          const index=Number(indexText);
+          const variant=item.variants?.[index];
+          if(!Number.isInteger(index)||!variant?.buffer){await send(callbackChatId,'Diese Banner-Variante ist nicht verfügbar.');return;}
+          if(item.uploading){await send(callbackChatId,'Der Shopify-Upload läuft bereits.');return;}
+          if(typeof uploadSelectedBanner!=='function'){await send(callbackChatId,'Shopify-Upload ist in diesem Deployment nicht verfügbar.');return;}
+          item.uploading=true;
+          try{
+            const result=await uploadSelectedBanner({product:item.product,buffer:variant.buffer,filename:variant.filename});
+            await send(callbackChatId,'Shopify-Upload erfolgreich. Variante '+(index+1)+' ist jetzt das erste Hauptbild von „'+item.product.title+'“.\n'+(result.url||''));
+            pendingBanners.delete(id);
+          }catch(error){item.uploading=false;await send(callbackChatId,'Shopify-Upload fehlgeschlagen: '+String(error?.message||'SHOPIFY_UPLOAD_FAILED')+'. Es wurde keine Veröffentlichung ausgelöst.');}
+          return;
+        }
+        if(action==='banner_retry'){
+          await send(callbackChatId,'Die drei Varianten sind bereits erstellt. Wähle bitte Variante 1, 2 oder 3. Eine neue Generierung ist nicht erforderlich.');
+          return;
+        }
+      })().catch(error=>console.warn('[telegram] BANNER_CALLBACK_FAILED '+String(error?.message||'FAILED')));
+      return;
+    }
+    if(!message?.chat?.id||typeof message.text!=='string') {
+      console.log('[telegram] UPDATE_IGNORED '+JSON.stringify({hasMessage:Boolean(message),hasText:typeof message?.text==='string'}));
+      return;
+    }
+    const chatId=String(message.chat.id),text=message.text.trim();
+    const commandForLog=text.split(/\s+/)[0].split('@')[0].toLowerCase();
+    const chatAuthorized=!configuredChat||chatId===configuredChat;
+    console.log('[telegram] MESSAGE_RECEIVED '+JSON.stringify({command:commandForLog,chatAuthorized,textLength:text.length}));
+    void (async()=>{
+      if(configuredChat&&chatId!==configuredChat){await send(chatId,'Kein Zugriff auf diesen Homestro-Bot.');return;}
+      if(!configuredChat) {
+        if(/^\/(start|whoami)(?:\s|$)/i.test(text)) {
+          await send(chatId,'Telegram-Webhook funktioniert. Deine Chat-ID lautet: '+chatId+
+            '\nTrage diese Zahl als TELEGRAM_CHAT_ID in Railway ein und starte den Dienst neu.');
+        }
+        return;
+      }
+      const command=text.split(/\s+/)[0].split('@')[0].toLowerCase();
+      const splitAt=text.indexOf(' '),argument=splitAt<0?'':text.slice(splitAt+1).trim();
+      if(['/start','/help'].includes(command)) {
+        await send(chatId,'Homestro + MS Handwerk Steuerung\n/report – Status Homestro und MS Handwerk\n/reklama Thema oder Produkt – Werbeentwürfe\n/inzerat – 3 Kleinanzeigen-Texte für MS Handwerk\n/werbung Produktname oder Shopify-URL – Produktentwürfe\n/banner Produktname oder Shopify-URL – Produktfoto und geschätzte KI-Kosten anzeigen\n/banner_confirm ID – kostenpflichtige Freigabe für drei fotorealistische KI-Banner\n\nDanach Variante 1, 2 oder 3 auswählen. Nur die gewählte Variante wird nach erneuter Shopify-Prüfung als Hauptbild gespeichert.');
+        return;
+      }
+      if(command==='/inzerat') {
+        await send(chatId,'MS HANDWERK & SERVICE · KLEINANZEIGEN\n\nAlte Anzeigen bitte nach deiner Prüfung selbst entfernen und diese Texte anschließend neu einstellen. Es wird nichts automatisch gelöscht oder veröffentlicht.\n\n'+buildKleinanzeigenDrafts());
+        return;
+      }
+      if(command==='/status'||command==='/report') {
+        const status=await getStatus?.()||{};
+        await send(chatId,statusText(status));
+        return;
+      }
+      if(command==='/banner') {
+        if(!argument){await send(chatId,'Verwendung: /banner Produktname oder Shopify-URL');return;}
+        await startBannerPreview(chatId,argument);
+        return;
+      }
+      if(command==='/banner_confirm') {
+        const id=argument.trim(),item=pendingBanners.get(id);
+        if(!item||Date.now()-item.createdAt>30*60*1000){pendingBanners.delete(id);await send(chatId,'Banner-Freigabe nicht gefunden oder abgelaufen. Bitte /banner erneut senden.');return;}
+        if(item.generating){await send(chatId,'Die drei Banner werden bereits erstellt.');return;}
+        if(item.generationAttempted){await send(chatId,'Für diese Freigabe wurde bereits ein Generierungsversuch gestartet. Bitte erstelle mit /banner eine neue Kostenfreigabe; es wird kein automatischer Wiederholungsversuch ausgeführt.');return;}
+        item.generationAttempted=true;
+        item.generating=true;
+        try{
+          const result=await generateBanner({product:item.product});
+          const variants=Array.isArray(result?.variants)?result.variants:[];
+          if(variants.length!==3||variants.some(v=>!Buffer.isBuffer(v.buffer)))throw new Error('BANNER_THREE_VARIANTS_REQUIRED');
+          item.generating=false;item.confirmed=true;item.variants=variants;
+          for(let i=0;i<variants.length;i++){
+            const variant=variants[i];
+            await sendPhoto(chatId,variant.buffer,'HOMESTRO · '+['EDEL','STIMMUNG','PLAKATIV'][i]+'\n'+item.product.title+'\nab '+result.price+' € | homestro.de',{inline_keyboard:[[{text:'Vybrat '+(i+1),callback_data:'banner_select:'+id+':'+i}]]});
+          }
+          await send(chatId,'Alle drei Banner wurden erstellt. Wähle jetzt Variante 1, 2 oder 3. Erst danach wird das gewählte Motiv als erstes Shopify-Produktbild gespeichert.');
+        }catch(error){item.generating=false;console.warn('[telegram] BANNER_GENERATION_FAILED '+String(error?.message||'FAILED'));await send(chatId,'Banner konnten nicht erstellt werden: '+String(error?.message||'BANNER_GENERATION_FAILED')+'. Es wurde kein Shopify-Bild geändert.');}
+        return;
+      }
+      // Ordinary messages may be an exact Shopify product title or a natural-language banner request.
+      if(!command.startsWith('/')) {
+        const bannerIntent=/\b(?:plak(?:at|át)|poster|banner|werbung|werbeanzeige|werbefoto|reklam(?:a|u|ni|ní)|foto|fotky|bilder?|obrazek|obrázek)\b/i.test(text);
+        let productQuery=text;
+        if(bannerIntent) {
+          const afterPreposition=text.match(/\b(?:für|fuer|for|von|of|na|pro|o|sobre)\s+(.+)$/i);
+          if(afterPreposition) productQuery=afterPreposition[1].trim();
+          else productQuery=text.replace(/^.*?\b(?:plak(?:at|át)|poster|banner|werbung|werbeanzeige|werbefoto|reklam(?:a|u|ni|ní)|foto|fotky|bilder?|obrazek|obrázek)\b/i,'').trim();
+          productQuery=productQuery.replace(/\bprodukt(?:u|em)?\b/gi,' ').replace(/^[\s:,-]+|[\s?!.,]+$/g,'').trim();
+        }
+        if(productQuery) {
+          let matchedProduct=null;
+          try { matchedProduct=await findProduct?.(productQuery); }
+          catch(error) { console.warn('[telegram] NATURAL_PRODUCT_LOOKUP_FAILED '+String(error?.message||'LOOKUP_FAILED')); }
+          if(matchedProduct) { await startBannerPreview(chatId,productQuery,matchedProduct); return; }
+          if(bannerIntent) { await send(chatId,'Nenašel jsem odpovídající aktivní produkt v Shopify: „'+productQuery.slice(0,180)+'“. Zkontroluj název produktu. Generování se nespustilo.'); return; }
+        }
+      }
+      let aiPrompt=text.slice(0,3000);
+      if(command==='/reklama') {
+        if(!argument){await send(chatId,'Verwendung: /reklama <Produkt oder Dienstleistung>. Beispiel: /reklama Lenovo Erazer XP6 oder /reklama Möbelmontage in Kempten');return;}
+        const product=await findProduct?.(argument).catch(()=>null);
+        if(product) { await send(chatId,adDraft(product)); return; }
+        aiPrompt='Erstelle vollständige deutsche Werbeentwürfe für Facebook, Google Unternehmensprofil/Google Ads und TikTok. Thema: '+argument+'. Wenn es um MS Handwerk & Service geht: Kempten und Umgebung, Kontakt 0176 36336476, Leistungen ausschließlich: Streicharbeiten, Türen und Rahmen lackieren, Spachtelarbeiten, Schleifen und Vorbereitung, Verputzarbeiten, Ausbesserungen, Tapezierarbeiten, Kleinreparaturen, Laminat/Vinyl, Sockelleisten, Boden- und Fliesenreparaturen, Silikonfugen, Möbelaufbau, Terrassenreinigung/-verlegung, Haus- und Wohnungsrenovierungen. Verwende niemals den Begriff Malerarbeiten. Keine erfundenen Bewertungen, Preise oder Garantien. Je Kanal Hook, Haupttext, CTA; bei TikTok zusätzlich kurze Videoidee. Nur Entwürfe, nichts veröffentlichen und keine bezahlte Kampagne aktivieren.';
+      }
+      if(command==='/werbung'||command==='/facebook'||command==='/google'||command==='/tiktok') {
+        if(!argument){await send(chatId,'Bitte Produktnamen oder Shopify-URL ergänzen. Beispiel: /werbung Lenovo Erazer XP6');return;}
+        const product=await findProduct?.(argument);
+        if(!product){await send(chatId,'Kein eindeutiges aktives Shopify-Produkt gefunden. Sende den genauen Produkttitel oder die URL von homestro.de/products/...');return;}
+        const draft=adDraft(product);
+        if(command==='/facebook')await send(chatId,draft.split('Google Ads')[0].trim());
+        else if(command==='/google')await send(chatId,('GOOGLE ADS · ENTWURF · NICHT VERÖFFENTLICHT\n'+draft.split('Google Ads\n')[1].split('\n\nTikTok')[0]).trim());
+        else if(command==='/tiktok')await send(chatId,('TIKTOK · ENTWURF · NICHT VERÖFFENTLICHT\n'+draft.split('TikTok\n')[1].split('\n\nAlle drei')[0]).trim());
+        else await send(chatId,draft);
+        return;
+      }
+      const apiKey=String(env.OPENAI_API_KEY||'').trim();
+      if(apiKey) {
+        try {
+          const response=await fetch('https://api.openai.com/v1/chat/completions',{
+            method:'POST',
+            headers:{'Authorization':'Bearer '+apiKey,'Content-Type':'application/json'},
+            body:JSON.stringify({
+              model:'gpt-4o-mini',
+              temperature:0.3,
+              max_tokens:500,
+              messages:[
+                {role:'system',content:'Du bist der persönliche Marketing-Assistent für Homestro und MS Handwerk & Service. Antworte natürlich, knapp und in der Sprache der Nachricht (Deutsch oder Tschechisch). Gewöhnliche Nachrichten sind Fragen/Aufgaben, keine unbekannten Befehle. Erstelle konkrete Texte und Briefings für Facebook, Google und TikTok. Bei MS Handwerk & Service: Kempten und Umgebung, Telefon 0176 36336476; erlaubte Leistungen: Streicharbeiten, Türen und Rahmen lackieren, Spachtelarbeiten, Schleifen und Vorbereitung, Verputzarbeiten, Ausbesserungen, Tapezierarbeiten, Kleinreparaturen, Laminat/Vinyl, Sockelleisten, Boden- und Fliesenreparaturen, Silikonfugen, Möbelaufbau, Terrassenreinigung/-verlegung, Haus- und Wohnungsrenovierungen. Verwende niemals den Begriff Malerarbeiten. Keine erfundenen Preise, Bewertungen, Verkäufe oder Resultate. Bezahlte Werbung bleibt gesperrt. Nur Entwürfe erstellen, niemals veröffentlichen oder Budget aktivieren. Aktuelle Geschäftszahlen nur nennen, wenn sie im Bericht geliefert werden.'},
+                {role:'user',content:aiPrompt}
+              ]
+            }),
+            signal:AbortSignal.timeout(20000)
+          });
+          const payload=await response.json();
+          const answer=payload?.choices?.[0]?.message?.content;
+          if(!response.ok||!answer) {
+            const providerError=payload?.error||{};
+            const detail=String(providerError.message||'No response content').replace(/[\\r\\n]+/g,' ').slice(0,500);
+            const code=String(providerError.code||providerError.type||'unknown').slice(0,100);
+            const failure=new Error('OPENAI_HTTP_'+response.status+' '+code+': '+detail);
+            failure.httpStatus=response.status; failure.providerCode=code;
+            throw failure;
+          }
+          await send(chatId,String(answer).slice(0,MAX_MESSAGE_LENGTH));
+        } catch(error) {
+          console.warn('[telegram] AI_REPLY_FAILED '+JSON.stringify({httpStatus:error?.httpStatus||null,providerCode:error?.providerCode||null,message:String(error?.message||'AI_REPLY_FAILED').slice(0,600)}));
+          if(command==='/reklama') {
+            await send(chatId,msHandwerkAdDraft(argument)+'\\n\\nOpenAI odpověď selhala: '+String(error?.message||'neznámá chyba')+'. Toto je bezpečný šablonový návrh.');
+          } else {
+            await send(chatId,'Zprávu jsem přijal, ale OpenAI API vrátilo chybu: '+String(error?.message||'neznámá chyba')+'. /report funguje nezávisle na OpenAI.');
+          }
+        }
+      } else {
+        await send(chatId,'AI odpovědi nejsou aktivní: v této službě chybí OPENAI_API_KEY.');
+      }
+    })().catch(error=>console.warn('[telegram] COMMAND_FAILED '+String(error?.message||'COMMAND_FAILED')));
+  });
+  // Durable 14-day reminder: PostgreSQL stores the due date so restarts do not reset the interval.
+  if(configuredChat&&env.DATABASE_URL) {
+    try {
+      const {Pool}=require('pg');
+      const reminderPool=new Pool({connectionString:env.DATABASE_URL,max:1,connectionTimeoutMillis:10000,query_timeout:15000});
+      reminderPool.on('error',()=>console.warn('[telegram] REMINDER_DATABASE_CONNECTION_ERROR'));
+      const key='ms_handwerk_kleinanzeigen_14d';
+      const tick=async()=>{
+        const client=await reminderPool.connect();
+        try {
+          await client.query('BEGIN');
+          await client.query("CREATE TABLE IF NOT EXISTS telegram_reminder_schedule (reminder_key text PRIMARY KEY,next_due_at timestamptz NOT NULL,updated_at timestamptz NOT NULL DEFAULT now())");
+          await client.query("INSERT INTO telegram_reminder_schedule(reminder_key,next_due_at) VALUES($1,now()+interval '14 days') ON CONFLICT(reminder_key) DO NOTHING",[key]);
+          const due=await client.query("SELECT next_due_at FROM telegram_reminder_schedule WHERE reminder_key=$1 AND next_due_at<=now() FOR UPDATE SKIP LOCKED",[key]);
+          if(due.rows.length) {
+            const drafts=kleinanzeigenDrafts();
+            const message='ERINNERUNG · KLEINANZEIGEN · MS HANDWERK & SERVICE\nEs ist Zeit, deine alten Anzeigen zu prüfen, selbst zu löschen und die folgenden frischen Varianten neu einzustellen. Der Bot löscht und veröffentlicht nichts automatisch.\n\n'+drafts.join('\n\n━━━━━━━━━━━━━━━━\n\n');
+            const sent=await send(configuredChat,message);
+            if(sent)await client.query("UPDATE telegram_reminder_schedule SET next_due_at=GREATEST(next_due_at+interval '14 days',now()+interval '14 days'),updated_at=now() WHERE reminder_key=$1",[key]);
+          }
+          await client.query('COMMIT');
+        } catch(error) {
+          await client.query('ROLLBACK').catch(()=>{});
+          console.warn('[telegram] REMINDER_TICK_FAILED '+String(error?.message||'DATABASE_OR_SEND_FAILED'));
+        } finally {client.release();}
+      };
+      void tick();
+      const reminderTimer=setInterval(()=>void tick(),5*60*1000);
+      reminderTimer.unref?.();
+      console.log('[telegram] KLEINANZEIGEN_REMINDER_ENABLED '+JSON.stringify({intervalDays:14,durable:true}));
+    } catch(error) {console.warn('[telegram] KLEINANZEIGEN_REMINDER_DISABLED '+String(error?.message||'DATABASE_UNAVAILABLE'));}
+  } else {
+    console.log('[telegram] KLEINANZEIGEN_REMINDER_DISABLED '+JSON.stringify({chatConfigured:Boolean(configuredChat),databaseConfigured:Boolean(env.DATABASE_URL)}));
+  }
+  void telegramApi(token,'setWebhook',{url:webhookUrl,secret_token:secret,allowed_updates:['message','callback_query']})
+    .then(()=>console.log('[telegram] WEBHOOK_REGISTERED '+JSON.stringify({url:webhookUrl,chatRestrictionConfigured:Boolean(configuredChat)})))
+    .catch(error=>console.warn('[telegram] WEBHOOK_SETUP_FAILED '+String(error?.message||'SET_WEBHOOK_FAILED')));
+  return true;
+}
+
+function buildKleinanzeigenDrafts(cycle){return kleinanzeigenDrafts(cycle).join('\n\n');}
+
+module.exports={registerTelegramBot,buildKleinanzeigenDrafts,kleinanzeigenDrafts};
++(Number.isFinite(estimate)?estimate.toFixed(2):'0.07')+' (ca. 0,07 USD; tatsächliche Abrechnung ist tokenabhängig und kann abweichen).\\n\\nKeine Generierung ohne deine Bestätigung. Sende /banner_confirm '+id+' für Edel, Stimmung und Plakativ. Shopify bleibt unverändert, bis du eine Variante auswählst.');
+    return true;
   };
   app.post('/webhooks/telegram',async(req,res)=>{
     if(req.get('x-telegram-bot-api-secret-token')!==secret)return res.sendStatus(401);
