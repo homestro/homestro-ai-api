@@ -93,8 +93,38 @@ function isDue(now = new Date()) {
   const today = new Intl.DateTimeFormat('en-CA', {timeZone: 'Europe/Berlin', year: 'numeric', month: '2-digit', day: '2-digit'}).format(now);
   return prior?.bundle?.date !== today;
 }
+async function deliverExistingCycle() {
+  if (busy) return {ok: false, status: 'busy', reason: 'CYCLE_ALREADY_RUNNING'};
+  const existing = readState();
+  if (!existing) return {readyToPost: false, skipped: 'EXISTING_CYCLE_NOT_FOUND'};
+  if (existing.readyToPost?.readyToPost === true) {
+    return {readyToPost: true, skipped: 'ALREADY_DELIVERED', messageId: existing.readyToPost.messageId || null};
+  }
+  if (!existing.videoFile || !existing.bundle?.video?.caption || !existing.bundle?.date) {
+    return {readyToPost: false, skipped: 'EXISTING_CYCLE_ASSET_OR_CAPTION_MISSING'};
+  }
+  busy = true;
+  try {
+    const delivery = await deliverReadyToPost(existing);
+    const updated = {...existing, readyToPost: delivery,
+      cycleStatus: delivery.readyToPost === true ? 'ready_to_post' : 'generated_not_published'};
+    fs.mkdirSync(DATA_DIR, {recursive: true});
+    const temp = `${STATE_FILE}.${process.pid}.tmp`;
+    fs.writeFileSync(temp, JSON.stringify(updated, null, 2));
+    fs.renameSync(temp, STATE_FILE);
+    lastResult = updated;
+    return updated;
+  } finally {
+    busy = false;
+  }
+}
 async function runIfDue() {
-  if (!dailyEnabled() || !isDue()) return {skipped: dailyEnabled() ? 'ALREADY_RAN_TODAY' : 'PIPELINE_DISABLED'};
+  if (!dailyEnabled()) return {skipped: 'PIPELINE_DISABLED'};
+  if (!isDue()) {
+    const prior = readState();
+    if (prior && prior.readyToPost?.readyToPost !== true) return deliverExistingCycle();
+    return {skipped: 'ALREADY_RAN_TODAY'};
+  }
   return generate({render: true});
 }
 function registerAssetRoute(app) {
@@ -126,4 +156,4 @@ function status(env = process.env) {
     paidAdsEnabled: String(env.PAID_ADS_ENABLED || '').toLowerCase() === 'true', adSpendEUR: 0};
 }
 
-module.exports = {generate, runIfDue, startDailyScheduler, stopDailyScheduler, registerAssetRoute, status, DATA_DIR};
+module.exports = {generate, runIfDue, deliverExistingCycle, startDailyScheduler, stopDailyScheduler, registerAssetRoute, status, DATA_DIR};
