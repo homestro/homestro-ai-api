@@ -271,7 +271,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,generate
           const afterPreposition=text.match(/\\b(?:für|fuer|for|von|of|na|pro|o|sobre)\\s+(.+)$/i);
           if(afterPreposition) productQuery=afterPreposition[1].trim();
           else productQuery=text.replace(/^.*?\\b(?:plakat|poster|banner|werbung|werbeanzeige|werbefoto|reklama|reklamni|reklamní|foto|fotky|bilder?|obrazek|obrázek)\\b/i,'').trim();
-          productQuery=productQuery.replace(/^[\\s:,-]+|[\\s?!.,]+$/g,'');
+          productQuery=productQuery.replace(/\\bprodukt(?:u|em)?\\b/gi,' ').replace(/^[\\s:,-]+|[\\s?!.,]+$/g,'').trim();
         }
         if(productQuery) {
           let matchedProduct=null;
