@@ -28,7 +28,7 @@ jobs:
           node --check test/banner-generator.test.js
           node --check test/telegram-natural-banner.test.js
       - name: Install runtime dependencies without postinstall side effects
-        run: npm ci --ignore-scripts --no-audit --no-fund
+        run: npm install --ignore-scripts --no-package-lock --no-audit --no-fund
       - name: Smoke-test server startup and health endpoint
         shell: bash
         run: |
