@@ -21,6 +21,10 @@ export function publicationWindow(now=new Date()) {
 // This mutates only the in-memory allowlist; it does not create media or call a provider.
 export async function autoSelectTopPrepared(store,cfg,limit=10) {
   if(!cfg.autonomyEnabled || (cfg.organicPublishProductIds||[]).length) return [];
+  // Keep the previously owner-rejected dog finger toothbrush out of every organic cycle.
+  cfg.excludedProductIds ||= [];
+  const ownerRejectedIds=['gid://shopify/Product/16025694503294'];
+  for(const id of ownerRejectedIds)if(!cfg.excludedProductIds.includes(id))cfg.excludedProductIds.push(id);
   const max=Math.max(1,Math.min(10,Number.isInteger(limit)?limit:10));
   const candidates=(await store.pool.query(`SELECT p.id,p.document,b.decision,b.priority
     FROM marketing_catalog_brain b JOIN marketing_products p ON p.id=b.product_id
@@ -29,7 +33,8 @@ export async function autoSelectTopPrepared(store,cfg,limit=10) {
       AND COALESCE(p.document->>'rejected','false')<>'true'
       AND p.document->>'revision'=b.source_revision
       AND p.document->>'revision'=b.decision->>'revision'
-    ORDER BY b.priority DESC,p.id ASC LIMIT $1`,[Math.min(100,max*10)])).rows;
+      AND NOT (p.id=ANY($2::text[]))
+    ORDER BY b.priority DESC,p.id ASC LIMIT $1`,[Math.min(100,max*10),cfg.excludedProductIds])).rows;
   const selected=[];
   for(const row of candidates) {
     if(selected.length>=max)break;

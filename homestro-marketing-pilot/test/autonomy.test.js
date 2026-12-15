@@ -39,7 +39,9 @@ test('autoSelectTopPrepared selects only prepared, eligible, current German phot
   const selected=await autoSelectTopPrepared(store,cfg,10);
   assert.deepEqual(selected,[productId]);assert.deepEqual(cfg.organicPublishProductIds,[productId]);
   assert.equal(calls.length,2);
-  assert.deepEqual(calls[0].args,[10]);
+  assert.deepEqual(calls[0].args,[10,['gid://shopify/Product/16025694503294']]);
+  assert.ok(cfg.excludedProductIds.includes('gid://shopify/Product/16025694503294'));
+  assert.match(calls[0].sql,/p\.id=ANY\(\$2::text\[\]\)/);
   assert.match(calls[0].sql,/b\.state='prepared'/);
   assert.match(calls[0].sql,/b\.decision->>'eligible'='true'/);
 });
