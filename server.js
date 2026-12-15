@@ -1919,6 +1919,19 @@ void Promise.resolve(registerTelegramBot(app,{
   return products.find(p=>p.status==='ACTIVE'&&!(p.tags||[]).some(t=>['homestro-ai-rejected','homestro-qa-rejected'].includes(String(t).trim().toLowerCase()))&&p.onlineStoreUrl&&
     (p.variants?.nodes||[]).some(v=>Number(v.inventoryQuantity)>0))||null;
  }
+ },
+ searchProducts:async(term)=>{
+  const words=String(term||'').toLowerCase().normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').split(/[^a-z0-9]+/).filter(w=>w.length>1).slice(0,6);
+  const titleQuery=words.map(w=>'title:'+w).join(' OR ');
+  const fields='nodes{id title handle status tags onlineStoreUrl featuredImage{url altText} variants(first:30){nodes{price inventoryQuantity}}}';
+  let data=titleQuery?await shopifyGraphQL('query TelegramProductCandidates($query:String!){products(first:30,query:$query){'+fields+'}}',{query:titleQuery}):null;
+  let products=data?.products?.nodes||[];
+  if(!products.length){
+   data=await shopifyGraphQL('query TelegramActiveProductSuggestions{products(first:100,query:"status:active"){'+fields+'}}',{});
+   products=data?.products?.nodes||[];
+  }
+  return products;
+ }
 })).catch(error=>console.warn('[telegram] INITIALIZATION_FAILED '+String(error?.message||'INIT_FAILED')));
 try {
  const msHandwerkPipeline=require('./jarvis_agents/ms-handwerk-pipeline');
