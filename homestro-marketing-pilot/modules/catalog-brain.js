@@ -119,10 +119,16 @@ export class CatalogBrain{
           new Date(now.getTime()+(ready?24*3600000:4*3600000))]);
         outcomes.push({productId:row.product_id,sourceRevision:row.source_revision,...outcome});
       }
+      // Re-run the existing approval/consumer handoff on every cycle, including
+      // due_records=0. Prepared records may be waiting only for approval and must
+      // not depend on a newly ingested product to trigger autoSelectTopPrepared().
       let consumerPreparation={status:'not_needed'};
-      if(outcomes.some(x=>x.status==='draft_queued')){
-        try{await this.afterPrepare();consumerPreparation={status:'existing_consumers_checked'};}
-        catch(e){consumerPreparation={status:'unavailable',reason:codeOf(e)};}
+      try{
+        await this.afterPrepare();
+        consumerPreparation={status:'existing_consumers_checked',
+          trigger:outcomes.some(x=>x.status==='draft_queued')?'new_prepared_records':'zero_due_records'};
+      }catch(e){consumerPreparation={status:'unavailable',reason:codeOf(e)};}
+      if(outcomes.length){
         for(const outcome of outcomes){
           outcome.receipts=await this.receipts(outcome.productId,outcome.sourceRevision);
           const {productId,...saved}=outcome;
