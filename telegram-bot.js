@@ -127,7 +127,7 @@ function adDraft(product) {
   ].join('\n');
 }
 
-function registerTelegramBot(app,{env=process.env,getStatus,findProduct,generateBanner,uploadSelectedBanner,bannerEstimateUSD=0.07}={}) {
+function registerTelegramBot(app,{env=process.env,getStatus,findProduct,generateBanner,uploadSelectedBanner,bannerEstimateUSD=0.07,generateMsHandwerkArticle}={}) {
   const pendingBanners=new Map();
   const token=String(env.TELEGRAM_BOT_TOKEN||'').trim();
   const secret=String(env.TELEGRAM_WEBHOOK_SECRET||'').trim();
@@ -160,6 +160,18 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,generate
       console.warn('[telegram] SEND_FAILED '+String(error?.message||'SEND_FAILED'));
       return false;
     }
+  };
+  const sendLong=async(chatId,value)=>{
+    const chunks=[];let current='';
+    for(const paragraph of String(value||'').split(/\n\n+/)){
+      const part=paragraph.trim();if(!part)continue;
+      if((current+'\n\n'+part).length<=MAX_MESSAGE_LENGTH){current=current?current+'\n\n'+part:part;continue;}
+      if(current){chunks.push(current);current='';}
+      for(let offset=0;offset<part.length;offset+=MAX_MESSAGE_LENGTH)chunks.push(part.slice(offset,offset+MAX_MESSAGE_LENGTH));
+    }
+    if(current)chunks.push(current);
+    for(let i=0;i<chunks.length;i++){const prefix=chunks.length>1?'Teil '+(i+1)+'/'+chunks.length+'\n':'';if(!await send(chatId,prefix+chunks[i]))return false;}
+    return true;
   };
   app.post('/webhooks/telegram',async(req,res)=>{
     if(req.get('x-telegram-bot-api-secret-token')!==secret)return res.sendStatus(401);
@@ -259,6 +271,15 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,generate
           }
           await send(chatId,'Alle drei Banner wurden erstellt. Wähle jetzt Variante 1, 2 oder 3. Erst danach wird das gewählte Motiv als erstes Shopify-Produktbild gespeichert.');
         }catch(error){item.generating=false;console.warn('[telegram] BANNER_GENERATION_FAILED '+String(error?.message||'FAILED'));await send(chatId,'Banner konnten nicht erstellt werden: '+String(error?.message||'BANNER_GENERATION_FAILED')+'. Es wurde kein Shopify-Bild geändert.');}
+        return;
+      }
+      const seoRequest=/\bseo\b/i.test(text)&&/(artikel|article|článek|clanek|článku|clanku)/i.test(text);
+      if(seoRequest){
+        if(typeof generateMsHandwerkArticle!=='function'){await send(chatId,'Generátor lokálních SEO článků není v tomto Deployment dostupný.');return;}
+        const topic=text.replace(/^\s*(pros[ií]m[e]?[,:]?\s*)?(napi[sš]|vytvo[rř]|schreib[e]?|erstelle|create|write)\s+/i,'').trim();
+        await send(chatId,'Připravuji německý SEO článek pro MS Handwerk & Service.');
+        try{const article=await generateMsHandwerkArticle(topic||text);await sendLong(chatId,article);}
+        catch(error){console.warn('[telegram] MS_HANDWERK_SEO_FAILED '+String(error?.message||'SEO_ARTICLE_FAILED').slice(0,160));await send(chatId,'SEO článek se nepodařilo vytvořit: '+String(error?.message||'SEO_ARTICLE_FAILED').slice(0,180));}
         return;
       }
       let aiPrompt=text.slice(0,3000);
