@@ -115,7 +115,7 @@ class PilotDaemon:
                 competitor_job or self._competitor_job,
             ),
             "creative_candidates": (
-                300,
+                3600,
                 creative_job or self._creative_job,
             ),
             "media_buying_plan": (
@@ -126,7 +126,7 @@ class PilotDaemon:
                 feed_interval_hours * 3600,
                 catalog_job or self._catalog_access_job,
             ),
-            "agent_chain": (3600, agent_chain_job or self._agent_chain_job),
+            "agent_chain": (4 * 3600, agent_chain_job or self._agent_chain_job),
         }
         self._next_run = {name: 0.0 for name in self.jobs}
         self._retry_at = {name: 0.0 for name in self.jobs}
