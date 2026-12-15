@@ -241,15 +241,19 @@ async function homestroUpdateOptionNames(productId,options,token){
 }
 async function aiProduct(input){
  if(!process.env.OPENAI_API_KEY)throw Object.assign(new Error('OPENAI_API_KEY is not configured.'),{status:503});
- const model=process.env.OPENAI_MODEL||'gpt-5-mini';
+ const model='gpt-4o-mini';
  const system='Du bist der deutsche E-Commerce-Redakteur von Homestro.de. Schreibe ausschließlich natürliches, professionelles Deutsch. Nutze nur belegbare Angaben aus den gelieferten Quelldaten. Keine erfundenen technischen Daten, Materialien, Maße, Zertifikate, Garantien, Lieferzeiten, Bewertungen, Verkaufszahlen oder Varianten. Keine Emojis, keine chinesischen/japanischen/koreanischen Werbetexte und keine Lieferanten-SKUs oder Rohcodes im sichtbaren Text. Die Beschreibung muss vollständiges HTML mit 3 bis 5 Absätzen plus 5 bis 7 konkreten Vorteilen enthalten und 1100 bis 1500 Zeichen reinen Text ergeben. Erstelle natürlichen SEO-Titel, SEO-Beschreibung, sauberen Handle und 5 bis 10 deutsche Tags. Ausgabe ausschließlich JSON.';
- const payload=JSON.stringify(input,null,2);
+ const boundedInput={
+  title:String(input?.title||'').slice(0,160),
+  description:String(input?.description||'').slice(0,1800),
+  category:String(input?.category||input?.productType||'').slice(0,80),
+  variants:(Array.isArray(input?.variants)?input.variants:[]).slice(0,4).map(v=>({title:String(v?.title||'').slice(0,80),price:String(v?.price||'').slice(0,20)})),
+  options:(Array.isArray(input?.options)?input.options:[]).slice(0,3),
+  selling_price:Number.isFinite(Number(input?.selling_price))?Number(input.selling_price):null
+};
+const payload=JSON.stringify(boundedInput);
  const request=async(messages)=>{
-  const attempts=[
-   {max_output_tokens:8000,reasoning:{effort:'low'}},
-   {max_output_tokens:12000,reasoning:{effort:'minimal'}},
-   {max_output_tokens:8000}
-  ];
+  const attempts=[{max_output_tokens:2200}];
   let lastError=null;
   for(let attempt=0;attempt<attempts.length;attempt++){
    const settings=attempts[attempt];
@@ -292,22 +296,7 @@ async function aiProduct(input){
   let p=await request([{role:'system',content:[{type:'input_text',text:system}]},{role:'user',content:[{type:'input_text',text:'Verarbeite dieses Produkt und gib NUR gültiges JSON zurück.\n'+payload}]}]);
   p=homestroSanitizeProduct(p,input);
   const currentLength=homestroPlain(p.description).length;
-  if(currentLength<900){
-   console.log('AI PRODUCT DESCRIPTION RETRY','currentLength='+currentLength);
-   try{
-    const repairSystem=system+' Überarbeite beim folgenden Reparaturauftrag das bestehende JSON. Die Beschreibung muss mindestens 1000 Zeichen reinen Text enthalten. Bewahre ausschließlich Fakten aus den ursprünglichen Quelldaten; erfinde insbesondere keine Materialien, Maße, Zertifikate, Garantien, Lieferzeiten, Bewertungen, Verkaufszahlen, Lieferantenaussagen oder nicht belegte technische Daten.';
-    const repairPayload=JSON.stringify({sourceProduct:input,firstGeneratedProduct:p,currentDescriptionLength:currentLength},null,2);
-    let repaired=await request([{role:'system',content:[{type:'input_text',text:repairSystem}]},{role:'user',content:[{type:'input_text',text:'Repariere und erweitere das Produkt-JSON. Gib NUR gültiges JSON zurück.\n'+repairPayload}]}]);
-    repaired=homestroSanitizeProduct(repaired,input);
-    const repairedLength=homestroPlain(repaired.description).length;
-    if(repairedLength<900)throw new Error('retry description shorter than 900 characters (length='+repairedLength+')');
-    console.log('AI PRODUCT DESCRIPTION RETRY SUCCESS','length='+repairedLength);
-    return{model,product:repaired,fallback:false,retried:true};
-   }catch(retryError){
-    console.error('AI PRODUCT DESCRIPTION RETRY FAILED',String(retryError?.message||retryError));
-    throw retryError;
-   }
-  }
+  if(currentLength<900)console.warn('AI PRODUCT DESCRIPTION BELOW TARGET','length='+currentLength,'retry=false');
   return{model,product:p,fallback:false};
  }catch(e){
   console.error('AI PRODUCT FALLBACK',String(e?.message||e));
@@ -493,12 +482,12 @@ async function imageIsRelevant(url,input,pageContext,verifiedJpeg=null){
  }
  if(!process.env.OPENAI_API_KEY)return false;
  const visionUrl=verifiedJpeg||url;
- const model=process.env.OPENAI_VISION_MODEL||process.env.OPENAI_MODEL||'gpt-5-mini';
- const prompt='Prüfe dieses konkrete Produktbild für Homestro extrem streng. Freigabe NUR wenn exakt das Produkt aus dem Produktnamen/der Beschreibung gezeigt wird und das Bild für einen deutschen Online-Shop geeignet ist. ABLEHNEN bei anderem Produkt, Zubehör statt Hauptprodukt, Banner, Logo, Wasserzeichen, Verpackung als Hauptmotiv, chinesischen/japanischen/koreanischen Schriftzeichen, fremdsprachigem Werbetext, irreführenden Angaben, starker Unschärfe oder schlechter Qualität. Wenn du unsicher bist, ABLEHNEN. Produkt: '+String(input?.title||'')+'. Kategorie: '+String(input?.category||input?.productType||'')+'. Beschreibung: '+homestroPlain(input?.description||'').slice(0,1500)+'. Quellkontext: '+String(pageContext||'').slice(0,3000)+'. Antworte nur JSON {"relevant":true/false,"confidence":0-1,"hasForeignText":true/false,"lowQuality":true/false}.';
+ const model='gpt-4o-mini';
+ const prompt='Prüfe dieses konkrete Produktbild für Homestro extrem streng. Freigabe NUR wenn exakt das Produkt aus dem Produktnamen/der Beschreibung gezeigt wird und das Bild für einen deutschen Online-Shop geeignet ist. ABLEHNEN bei anderem Produkt, Zubehör statt Hauptprodukt, Banner, Logo, Wasserzeichen, Verpackung als Hauptmotiv, chinesischen/japanischen/koreanischen Schriftzeichen, fremdsprachigem Werbetext, irreführenden Angaben, starker Unschärfe oder schlechter Qualität. Wenn du unsicher bist, ABLEHNEN. Produkt: '+String(input?.title||'')+'. Kategorie: '+String(input?.category||input?.productType||'')+'. Beschreibung: '+homestroPlain(input?.description||'').slice(0,350)+'. Quellkontext: '+String(pageContext||'').slice(0,250)+'. Antworte nur JSON {"relevant":true/false,"confidence":0-1,"hasForeignText":true/false,"lowQuality":true/false}.';
  return imageVisionRequest(async()=>{
-  for(let attempt=0;attempt<3;attempt++){
+  for(let attempt=0;attempt<1;attempt++){
    try{
-    const r=await fetch('https://api.openai.com/v1/responses',{signal:AbortSignal.timeout(25000),method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+process.env.OPENAI_API_KEY},body:JSON.stringify({model,input:[{role:'user',content:[{type:'input_text',text:prompt},{type:'input_image',image_url:visionUrl,detail:'high'}]}],max_output_tokens:180})});
+    const r=await fetch('https://api.openai.com/v1/responses',{signal:AbortSignal.timeout(25000),method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+process.env.OPENAI_API_KEY},body:JSON.stringify({model,input:[{role:'user',content:[{type:'input_text',text:prompt},{type:'input_image',image_url:visionUrl,detail:'low'}]}],max_output_tokens:180})});
     const raw=await r.text();let d={};try{d=JSON.parse(raw);}catch{console.error('IMAGE VISION INVALID RESPONSE','status='+r.status);return false;}
     if(r.status===429){
      const error=d?.error||{},code=String(error.code||''),type=String(error.type||'');
@@ -565,18 +554,10 @@ async function uploadGeneratedImageToShopify(productId,dataUrl,title,token,index
 }
 async function addMedia(productId,input,title,token){
  const found=await discoverImages({...input,title});
- const candidates=found.urls.slice(0,20),accepted=[];
- for(const url of candidates){if(accepted.length>=7)break;const jpeg=await verifyShopifyJpeg(url);const candidate=jpeg||url;if(await imageIsRelevant(candidate,{...input,title},found.pageContext||'',jpeg))accepted.push(candidate);}
- // If source images contain foreign text, logos, watermarks or are otherwise unsuitable,
- // replace the missing visuals with freshly generated, text-free Homestro images.
- let generatedCount=0;
- for(let i=0;accepted.length<5&&i<4;i++){
-  const dataUrl=await generateHomestroImage({...input,title},title,found.pageContext||'');
-  if(!dataUrl)break;
-  if(!(await imageIsRelevant(dataUrl,{...input,title},found.pageContext||'')))continue;
-  const uploadedUrl=await uploadGeneratedImageToShopify(productId,dataUrl,title,token,i+1);
-  if(uploadedUrl){accepted.push(uploadedUrl);generatedCount++;}
- }
+ const candidates=found.urls.slice(0,3),accepted=[];
+ for(const url of candidates){if(accepted.length>=2)break;const jpeg=await verifyShopifyJpeg(url);const candidate=jpeg||url;if(await imageIsRelevant(candidate,{...input,title},found.pageContext||'',jpeg))accepted.push(candidate);}
+ // Paid image generation is deliberately disabled in automatic catalog processing.
+ const generatedCount=0;
  if(!accepted.length)throw Object.assign(new Error('No product image passed strict AI validation and no generated replacement was available.'),{status:400});
  const media=accepted.map(url=>({mediaContentType:'IMAGE',originalSource:url,alt:String(title||'Homestro Produkt')}));
  const d=await shopifyGraphQL('mutation($productId:ID!,$media:[CreateMediaInput!]!){productCreateMedia(productId:$productId,media:$media){media{mediaContentType status}mediaUserErrors{field message}}}',{productId,media},token);
@@ -1004,16 +985,9 @@ async function repairExistingDraftImages(productId,product,token){
    else remove.push(m);
  }
  let generated=0;
- const target=Math.max(3,Math.min(5,mediaNodes.length||3));
- for(let i=0;keep.length<target&&i<5;i++){
-   const dataUrl=await generateHomestroImage(input,input.title,'');
-   if(!dataUrl) break;
-   const uploaded=await uploadGeneratedImageToShopify(productId,dataUrl,input.title,token,i+1);
-   if(uploaded){
-     keep.push({id:null,image:{url:uploaded}});
-     generated++;
-   }
- }
+ const target=Math.max(1,Math.min(2,mediaNodes.length||1));
+ // Automatic repair never creates paid replacement images.
+ // Keep existing media unchanged; mark the product for manual image review when needed.
  if(remove.length){
    const ids=remove.map(m=>m.id).filter(Boolean);
    if(ids.length && keep.length>=3){
