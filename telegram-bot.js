@@ -283,7 +283,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,generate
             method:'POST',
             headers:{'Authorization':'Bearer '+apiKey,'Content-Type':'application/json'},
             body:JSON.stringify({
-              model:String(env.OPENAI_MODEL||'gpt-4o-mini'),
+              model:'gpt-4o-mini',
               temperature:0.3,
               max_tokens:500,
               messages:[
