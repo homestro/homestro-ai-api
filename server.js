@@ -1952,6 +1952,13 @@ void Promise.resolve(registerTelegramBot(app,{
     (p.variants?.nodes||[]).some(v=>Number(v.inventoryQuantity)>0))||null;
  }
 })).catch(error=>console.warn('[telegram] INITIALIZATION_FAILED '+String(error?.message||'INIT_FAILED')));
+try {
+ const msHandwerkPipeline=require('./jarvis_agents/ms-handwerk-pipeline');
+ const msHandwerkSchedulerStarted=msHandwerkPipeline.startDailyScheduler({runOnBoot:true,app});
+ console.log('[ms-handwerk] SCHEDULER_START '+JSON.stringify({enabled:msHandwerkPipeline.status().enabled,started:msHandwerkSchedulerStarted}));
+} catch(error) {
+ console.warn('[ms-handwerk] SCHEDULER_START_FAILED '+String(error?.message||'INITIALIZATION_FAILED').slice(0,160));
+}
 function logBrainFailure(error){
  brainLastCycle={status:'FAILED',reason:String(error?.message||'BRAIN_CYCLE_FAILED').slice(0,120),completed_at:new Date().toISOString(),marketing_cycle:{status:'FAILED'}};
  console.error('[brain-engine] '+brainLastCycle.reason);
