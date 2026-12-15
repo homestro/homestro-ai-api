@@ -6,7 +6,7 @@ import {trackedDestination} from './tracking.js';
 import {ZernioOrganic} from './zernio.js';
 import {channelPolicy,repeatedMedia} from './publishing-policy.js';
 import {extractMedia,carouselAssetKey} from './media.js';
-import {germanHook} from './video-story.js';
+import {germanHook} from './video-story.js';\nimport {notifyTelegramPublication} from './telegram-notifications.js';
 
 export function socialConfig(env,base) {
   const enabled=String(env.PILOT_SOCIAL_ENABLED).toLowerCase()==='true';
@@ -245,7 +245,7 @@ export class SocialCoordinator {
           AND remote ? 'idempotencyKey' ORDER BY updated_at LIMIT 20`)).rows;
         try{
           const recovered=await this.provider.recoverMissing(missing,(id,remote)=>this.checkpoint(id,remote));
-          for(const result of recovered)await this.settle(result.id,result.state);
+          for(const result of recovered){\n            await this.settle(result.id,result.state);\n            if(result.state?.status==='published')await notifyTelegramPublication({channel:result.state.channel||missing.find(x=>x.id===result.id)?.channel,title:missing.find(x=>x.id===result.id)?.payload?.title,permalink:result.state.permalink,postId:result.id});\n          }
           if(missing.length)log('SOCIAL_RECOVERY_LOOKUP',{inspected:missing.length,recovered:recovered.length,
             unresolved:missing.length-recovered.length,writesPerformed:false});
         }catch(e){log('SOCIAL_RECOVERY_LOOKUP_PENDING',{reason:codeOf(e)});}
@@ -317,7 +317,7 @@ export class SocialCoordinator {
             ? {...job.payload,productURL:trackedDestination(p,'pinterest',job.payload.format,{secret:this.cfg.adminKey,now})}
             : job.payload;
           const state=await this.provider.submit({...job,payload,status:'publishing'},remote=>this.checkpoint(job.id,remote));
-          await this.settle(job.id,state);
+          await this.settle(job.id,state);\n          if(state?.status==='published')await notifyTelegramPublication({channel:job.channel,title:job.payload?.title,permalink:state.permalink,postId:job.id});
         }catch(e){
           // A definitive missing source cannot become publishable without a new draft.
           // Timeouts retain approval; any attempted write remains held for recovery.
