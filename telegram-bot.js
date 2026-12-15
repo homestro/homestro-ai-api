@@ -127,7 +127,7 @@ function adDraft(product) {
   ].join('\n');
 }
 
-function registerTelegramBot(app,{env=process.env,getStatus,findProduct,generateBanner,publishBanner}={}) {
+function registerTelegramBot(app,{env=process.env,getStatus,findProduct,generateBanner,uploadSelectedBanner,bannerEstimateUSD=0.07}={}) {
   const pendingBanners=new Map();
   const token=String(env.TELEGRAM_BOT_TOKEN||'').trim();
   const secret=String(env.TELEGRAM_WEBHOOK_SECRET||'').trim();
@@ -171,23 +171,26 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,generate
       void (async()=>{
         if(configuredChat&&callbackChatId!==configuredChat)return;
         await telegramApi(token,'answerCallbackQuery',{callback_query_id:callback.id});
-        const [action,id]=data.split(':');
+        const [action,id,indexText]=data.split(':');
         const item=pendingBanners.get(id);
         if(!item){await send(callbackChatId,'Dieser Banner-Entwurf ist abgelaufen. Bitte /banner erneut senden.');return;}
-        if(action==='banner_publish'){
-          if(item.publishing){await send(callbackChatId,'Dieser Banner wird bereits veröffentlicht.');return;}
-          item.publishing=true;
-          if(typeof publishBanner!=='function'){await send(callbackChatId,'Meta-Bildveröffentlichung ist in diesem Deployment nicht verfügbar.');return;}
+        if(action==='banner_select'){
+          const index=Number(indexText);
+          const variant=item.variants?.[index];
+          if(!Number.isInteger(index)||!variant?.buffer){await send(callbackChatId,'Diese Banner-Variante ist nicht verfügbar.');return;}
+          if(item.uploading){await send(callbackChatId,'Der Shopify-Upload läuft bereits.');return;}
+          if(typeof uploadSelectedBanner!=='function'){await send(callbackChatId,'Shopify-Upload ist in diesem Deployment nicht verfügbar.');return;}
+          item.uploading=true;
           try{
-          const result=await publishBanner({assetUrl:item.assetUrl,caption:item.caption,product:item.product});
-          await send(callbackChatId,'Meta-Veröffentlichung: '+JSON.stringify(result));
-            pendingBanners.delete(id);return;
-          }catch(error){item.publishing=false;throw error;}
+            const result=await uploadSelectedBanner({product:item.product,buffer:variant.buffer,filename:variant.filename});
+            await send(callbackChatId,'Shopify-Upload erfolgreich. Variante '+(index+1)+' ist jetzt das erste Hauptbild von „'+item.product.title+'“.\n'+(result.url||''));
+            pendingBanners.delete(id);
+          }catch(error){item.uploading=false;await send(callbackChatId,'Shopify-Upload fehlgeschlagen: '+String(error?.message||'SHOPIFY_UPLOAD_FAILED')+'. Es wurde keine Veröffentlichung ausgelöst.');}
+          return;
         }
         if(action==='banner_retry'){
-          item.createdAt=Date.now();
-          const tariff='Eine erneute Bildgenerierung verursacht zusätzliche OpenAI-Kosten. GPT-Image-2.5-Sunburst: $4 je 1 Mio. Bild-Eingabetokens, $15 je 1 Mio. Bild-Ausgabetokens, $2,50 je 1 Mio. Texteingabetokens. Gesamtpreis variabel.';
-          await send(callbackChatId,tariff+' Bestätige mit /banner_confirm '+id);return;
+          await send(callbackChatId,'Die drei Varianten sind bereits erstellt. Wähle bitte Variante 1, 2 oder 3. Eine neue Generierung ist nicht erforderlich.');
+          return;
         }
       })().catch(error=>console.warn('[telegram] BANNER_CALLBACK_FAILED '+String(error?.message||'FAILED')));
       return;
@@ -212,7 +215,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,generate
       const command=text.split(/\s+/)[0].split('@')[0].toLowerCase();
       const splitAt=text.indexOf(' '),argument=splitAt<0?'':text.slice(splitAt+1).trim();
       if(['/start','/help'].includes(command)) {
-        await send(chatId,'Homestro + MS Handwerk Steuerung\n/report – Status Homestro und MS Handwerk\n/reklama Thema oder Produkt – Werbeentwürfe Facebook, Google und TikTok\n/inzerat – 3 Kleinanzeigen-Texte für MS Handwerk\n/werbung Produktname oder Shopify-URL – Homestro-Produktentwürfe\n/banner Produktname oder Shopify-URL – Banner mit Kostenfreigabe\n/banner_confirm ID – kostenpflichtige Bildgenerierung starten\n/inzerat – 3 neue Kleinanzeigen-Entwürfe\n/status – Pilotstatus\n\nNormale Nachrichten kannst du auf Deutsch oder Tschechisch schreiben. Bezahlte Anzeigen bleiben gesperrt.');
+        await send(chatId,'Homestro + MS Handwerk Steuerung\n/report – Status Homestro und MS Handwerk\n/reklama Thema oder Produkt – Werbeentwürfe\n/inzerat – 3 Kleinanzeigen-Texte für MS Handwerk\n/werbung Produktname oder Shopify-URL – Produktentwürfe\n/banner Produktname oder Shopify-URL – Produktfoto und geschätzte KI-Kosten anzeigen\n/banner_confirm ID – kostenpflichtige Freigabe für drei fotorealistische KI-Banner\n\nDanach Variante 1, 2 oder 3 auswählen. Nur die gewählte Variante wird nach erneuter Shopify-Prüfung als Hauptbild gespeichert.');
         return;
       }
       if(command==='/inzerat') {
@@ -228,28 +231,34 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,generate
         if(!argument){await send(chatId,'Verwendung: /banner Produktname oder Shopify-URL');return;}
         if(typeof generateBanner!=='function'){await send(chatId,'Banner-Generator ist in diesem Deployment nicht verfügbar.');return;}
         const product=await findProduct?.(argument);
-        if(!product){await send(chatId,'Kein aktives, verfügbares Shopify-Produkt mit Hauptbild gefunden. Bitte genauen Titel oder homestro.de/products/... senden.');return;}
-        if(!product.featuredImage?.url){await send(chatId,'Für dieses Produkt fehlt ein Shopify-Hauptbild. Keine Generierung gestartet.');return;}
+        if(!product){await send(chatId,'Kein aktives, verfügbares Shopify-Produkt mit Hauptbild gefunden. Abgelehnte Produkte werden blockiert.');return;}
+        const tags=(product.tags||[]).map(t=>String(t).trim().toLowerCase());
+        if(tags.includes('homestro-ai-rejected')||tags.includes('homestro-qa-rejected')){await send(chatId,'BLOCKIERT: Dieses Produkt trägt homestro-ai-rejected und darf nicht beworben werden.');return;}
+        if(!product.featuredImage?.url){await send(chatId,'Für dieses Produkt fehlt ein Shopify-Hauptbild. Keine Banner erstellt.');return;}
         const id=require('node:crypto').randomUUID().replace(/-/g,'').slice(0,12);
-        pendingBanners.set(id,{product,createdAt:Date.now(),confirmed:false});
-        const tariff='OpenAI GPT-Image-2.5-Sunburst: $4 je 1 Mio. Bild-Eingabetokens und $15 je 1 Mio. Bild-Ausgabetokens; Texteingabe $2,50 je 1 Mio. Tokens. Der exakte Gesamtpreis ist variabel und hängt von der tatsächlichen Tokenmenge ab.';
-        await send(chatId,'BANNER-VORSCHAU / KOSTENFREIGABE\nProdukt: '+product.title+'\nPreis im Shop: ab '+Number(product.variants.nodes.find(v=>Number(v.price)>0)?.price||0).toLocaleString('de-DE',{style:'currency',currency:'EUR'})+'\nHauptbild: vorhanden\n\n'+tariff+'\n\nEs wird noch kein Bild generiert. Wenn du die variablen API-Kosten akzeptierst, sende: /banner_confirm '+id);
+        pendingBanners.set(id,{product,createdAt:Date.now(),confirmed:false,generationAttempted:false});
+        const estimate=Number(bannerEstimateUSD);
+        await send(chatId,'FOTOREALISTISCHE KI-BANNER – KOSTENPRÜFUNG\nProdukt: '+product.title+'\nShoppreis: ab '+Number(product.variants.nodes.find(v=>Number(v.price)>0)?.price||0).toLocaleString('de-DE',{style:'currency',currency:'EUR'})+'\nShopify-Hauptfoto: verifiziert\nModell: gpt-image-2.5-sunburst · medium · 1024×1024\n\nGeschätzte API-Kosten für 3 Varianten: ca. $'+(Number.isFinite(estimate)?estimate.toFixed(2):'0.07')+' (ca. 0,07 USD; tatsächliche Abrechnung ist tokenabhängig und kann abweichen).\n\nEs wird nichts generiert, bevor du /banner_confirm '+id+' sendest. Das ist die kostenpflichtige Freigabe. Danach erhältst du Edel, Stimmung und Plakativ. Shopify bleibt unverändert, bis du eine Variante auswählst.');
         return;
       }
       if(command==='/banner_confirm') {
         const id=argument.trim(),item=pendingBanners.get(id);
         if(!item||Date.now()-item.createdAt>30*60*1000){pendingBanners.delete(id);await send(chatId,'Banner-Freigabe nicht gefunden oder abgelaufen. Bitte /banner erneut senden.');return;}
-        if(item.generating){await send(chatId,'Die Bildgenerierung läuft bereits.');return;}
+        if(item.generating){await send(chatId,'Die drei Banner werden bereits erstellt.');return;}
+        if(item.generationAttempted){await send(chatId,'Für diese Freigabe wurde bereits ein Generierungsversuch gestartet. Bitte erstelle mit /banner eine neue Kostenfreigabe; es wird kein automatischer Wiederholungsversuch ausgeführt.');return;}
+        item.generationAttempted=true;
         item.generating=true;
         try{
           const result=await generateBanner({product:item.product});
-          item.generating=false;item.confirmed=true;item.assetUrl=result.assetUrl;item.buffer=result.buffer;
-          item.caption=result.headline+'\n'+result.subtitle+'\nab '+result.price+' € | homestro.de';
-          await sendPhoto(chatId,result.buffer,item.caption,{inline_keyboard:[[
-            {text:'Schváleno – publikovat na FB/IG',callback_data:'banner_publish:'+id},
-            {text:'Vygenerovat znovu',callback_data:'banner_retry:'+id}
-          ]]});
-        }catch(error){item.generating=false;console.warn('[telegram] BANNER_GENERATION_FAILED '+String(error?.message||'FAILED'));await send(chatId,'Banner se nepodařilo vytvořit: '+String(error?.message||'IMAGE_GENERATION_FAILED')+'. Žádný příspěvek nebyl publikován.');}
+          const variants=Array.isArray(result?.variants)?result.variants:[];
+          if(variants.length!==3||variants.some(v=>!Buffer.isBuffer(v.buffer)))throw new Error('BANNER_THREE_VARIANTS_REQUIRED');
+          item.generating=false;item.confirmed=true;item.variants=variants;
+          for(let i=0;i<variants.length;i++){
+            const variant=variants[i];
+            await sendPhoto(chatId,variant.buffer,'HOMESTRO · '+['EDEL','STIMMUNG','PLAKATIV'][i]+'\n'+item.product.title+'\nab '+result.price+' € | homestro.de',{inline_keyboard:[[{text:'Vybrat '+(i+1),callback_data:'banner_select:'+id+':'+i}]]});
+          }
+          await send(chatId,'Alle drei Banner wurden erstellt. Wähle jetzt Variante 1, 2 oder 3. Erst danach wird das gewählte Motiv als erstes Shopify-Produktbild gespeichert.');
+        }catch(error){item.generating=false;console.warn('[telegram] BANNER_GENERATION_FAILED '+String(error?.message||'FAILED'));await send(chatId,'Banner konnten nicht erstellt werden: '+String(error?.message||'BANNER_GENERATION_FAILED')+'. Es wurde kein Shopify-Bild geändert.');}
         return;
       }
       let aiPrompt=text.slice(0,3000);
@@ -277,7 +286,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,generate
             method:'POST',
             headers:{'Authorization':'Bearer '+apiKey,'Content-Type':'application/json'},
             body:JSON.stringify({
-              model:String(env.OPENAI_MODEL||'gpt-4o-mini'),
+              model:'gpt-4o-mini',
               temperature:0.3,
               max_tokens:500,
               messages:[
