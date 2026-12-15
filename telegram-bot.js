@@ -173,6 +173,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,searchPr
     const blocked=tags.find(t=>t==='homestro-ai-rejected'||t==='homestro-qa-rejected');
     if(blocked){await send(chatId,lang==='cs'?'Produkt „'+product.title+'“ je zablokovaný štítkem '+blocked+'. Reklamu ani plakáty nevytvořím.':'Produkt „'+product.title+'“ ist durch das Tag '+blocked+' gesperrt. Es werden keine Werbemittel erstellt.');return false;}
     if(product.status!=='ACTIVE'){await send(chatId,lang==='cs'?'Produkt „'+product.title+'“ není v Shopify aktivní (stav: '+String(product.status||'neznámý')+').':'Das Produkt „'+product.title+'“ ist in Shopify nicht aktiv (Status: '+String(product.status||'unbekannt')+').');return false;}
+    if(!product.onlineStoreUrl){await send(chatId,lang==='cs'?'Produkt „'+product.title+'“ nemá aktivní online-store stránku v Shopify. Nejdřív musí být publikovaný v Online Store.':'Für „'+product.title+'“ gibt es keine aktive Online-Store-Seite in Shopify. Das Produkt muss zuerst im Online Store veröffentlicht sein.');return false;}
     if(!product.featuredImage?.url){await send(chatId,lang==='cs'?'Produkt „'+product.title+'“ nemá ověřenou hlavní fotografii Shopify. Plakáty nelze bezpečně vytvořit.':'Für „'+product.title+'“ fehlt ein verifiziertes Shopify-Hauptbild.');return false;}
     const variants=product.variants?.nodes||[];
     const inStock=variants.some(v=>Number(v.inventoryQuantity)>0);
