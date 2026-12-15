@@ -33,3 +33,13 @@ test('vision checks are pinned to gpt-4o-mini, low detail and one attempt',()=>{
   assert.match(vision,/detail:'low'/);
   assert.match(vision,/attempt<1/);
 });
+
+test('Telegram banner selection is wired to guarded Shopify upload, not Meta publishing',()=>{
+  const telegram=fs.readFileSync(require.resolve('../telegram-bot'),'utf8');
+  const server=fs.readFileSync(require.resolve('../server.js'),'utf8');
+  assert.match(telegram,/callback_data:'banner_select:'/);
+  assert.match(telegram,/uploadSelectedBanner\(\{product:item\.product,buffer:variant\.buffer,filename:variant\.filename\}\)/);
+  assert.doesNotMatch(telegram,/banner_publish/);
+  assert.match(server,/BANNER_PRODUCT_REJECTED/);
+  assert.match(server,/SHOPIFY_BANNER_NOT_FEATURED_FIRST/);
+});
