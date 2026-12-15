@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {reviewedSource,publicationWindow,verifyHistory,approveReviewed} from '../modules/autonomy.js';
+import {reviewedSource,publicationWindow,verifyHistory,approveReviewed,autoSelectTopPrepared} from '../modules/autonomy.js';
+import {carouselAssetKey} from '../modules/media.js';
 
 test('automatic preparation requires validated German content but not a separate price review',()=>{
   const good={rightsVerified:true,contentReviewed:true,priceReviewed:true,germanCopy:{language:'de'}};
@@ -19,6 +20,37 @@ test('automatic approval uses an available current Shopify price and does not re
   assert.match(sql,/COALESCE\(\(v->>'price'\)::numeric,0\)>0/);
   assert.ok(sql.includes("IN ('image','carousel')"));
   assert.deepEqual(params,[['excluded'],undefined,['selected']]);
+});
+test('autoSelectTopPrepared selects only prepared, eligible, current German photo posts and sets an in-memory allowlist',async()=>{
+  const productId='gid://shopify/Product/101',revision='rev-101';
+  const image='https://cdn.shopify.com/s/files/photo-101.jpg';
+  const publicOrigin='https://pilot.example';
+  const payload={productRevision:revision,format:'image',caption:'Ein klarer deutscher Einstieg für dieses Produkt.',imageURLs:[publicOrigin+'/marketing-assets/'+carouselAssetKey(image)+'.jpg'],importedMedia:false,videoURL:''};
+  const calls=[];
+  const store={pool:{query:async(sql,args=[])=>{
+    calls.push({sql,args});
+    if(sql.includes('FROM marketing_catalog_brain b'))return {rows:[{id:productId,priority:100,decision:{eligible:true,revision},document:{
+      id:productId,revision,status:'ACTIVE',localized:{language:'de',title:'Produkt 101',hook:'Ein klarer deutscher Einstieg'},
+      media:[{mediaContentType:'IMAGE',status:'READY',image:{url:image}}]}}]};
+    if(sql.includes('FROM marketing_posts'))return {rows:[{id:'post-101',channel:'facebook',payload}]};
+    throw new Error('unexpected query');
+  }}};
+  const cfg={autonomyEnabled:true,organicPublishProductIds:[],publicOrigin};
+  const selected=await autoSelectTopPrepared(store,cfg,10);
+  assert.deepEqual(selected,[productId]);assert.deepEqual(cfg.organicPublishProductIds,[productId]);
+  assert.equal(calls.length,2);
+  assert.deepEqual(calls[0].args,[10]);
+  assert.match(calls[0].sql,/b\.state='prepared'/);
+  assert.match(calls[0].sql,/b\.decision->>'eligible'='true'/);
+});
+test('autoSelectTopPrepared never replaces a non-empty explicit allowlist or runs when policy is disabled',async()=>{
+  let calls=0;const store={pool:{query:async()=>{calls++;return {rows:[]};}}};
+  const explicit={autonomyEnabled:true,organicPublishProductIds:['explicit']};
+  assert.deepEqual(await autoSelectTopPrepared(store,explicit,10),[]);
+  assert.deepEqual(explicit.organicPublishProductIds,['explicit']);
+  const disabled={autonomyEnabled:false,organicPublishProductIds:[]};
+  assert.deepEqual(await autoSelectTopPrepared(store,disabled,10),[]);
+  assert.equal(calls,0);
 });
 test('publication uses Berlin local time in summer and winter',()=>{
   assert.equal(publicationWindow(new Date('2026-10-06T07:00:00Z')),true);
