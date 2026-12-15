@@ -1960,6 +1960,11 @@ try {
  const msHandwerkPipeline=require('./jarvis_agents/ms-handwerk-pipeline');
  const msHandwerkSchedulerStarted=msHandwerkPipeline.startDailyScheduler({runOnBoot:true,app});
  console.log('[ms-handwerk] SCHEDULER_START '+JSON.stringify({enabled:msHandwerkPipeline.status().enabled,started:msHandwerkSchedulerStarted}));
+ const msHandwerkBootRun=setTimeout(async()=>{
+  try { const result=await msHandwerkPipeline.runIfDue(); console.log('[ms-handwerk] BOOT_RUN_RESULT '+JSON.stringify(result)); }
+  catch(error) { console.warn('[ms-handwerk] BOOT_RUN_FAILED '+String(error?.message||'RUN_FAILED').slice(0,200)); }
+ },60000);
+ msHandwerkBootRun.unref?.();
 } catch(error) {
  console.warn('[ms-handwerk] SCHEDULER_START_FAILED '+String(error?.message||'INITIALIZATION_FAILED').slice(0,160));
 }
