@@ -4,7 +4,7 @@ import {publicationWindow} from './autonomy.js';
 import {repeatedMedia} from './publishing-policy.js';
 import {carouselAssetKey,extractMedia} from './media.js';
 import {sourceLooksGerman} from './source-localizer.js';
-import {productImageFallback} from './social.js';
+import {productImageFallback,publicPostURL} from './social.js';\nimport {notifyTelegramPublication} from './telegram-notifications.js';
 import {compilePost} from './localization.js';
 import {germanHook} from './video-story.js';
 
@@ -288,6 +288,9 @@ export class Worker {
               log('PUBLICATION_VERIFIED',{postId:job.id,channel:job.channel,remotePostId:p.id,permalink});
             } catch {log('PUBLICATION_VERIFICATION_PENDING',{postId:job.id,channel:job.channel});}
           }
+          const publishedPermalink=publicPostURL(remote?.permalink,job.channel);
+          if(publishedPermalink)await notifyTelegramPublication({channel:job.channel,title:job.payload.title,permalink:publishedPermalink,postId:job.id});
+          else log('TELEGRAM_PUBLICATION_NOTIFICATION_SKIPPED',{channel:job.channel,postId:job.id,reason:'PUBLIC_PERMALINK_UNAVAILABLE'});
           if(this.cfg.publishOnce){this.cfg.publishingEnabled=false;this.cfg.workerEnabled=false;this.stop();log('ONE_SHOT_COMPLETE',{postId:job.id,channel:job.channel});}
         }catch(e){
           // No automatic retry of writes: timeout may mean the platform already accepted publication.
