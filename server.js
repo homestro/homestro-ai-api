@@ -1189,7 +1189,7 @@ async function processExistingDraftProduct(productId,token){ const d=await shopi
  // Preserve imported images until supplier identity is known; image association
  // is not part of the safe metadata/content normalization path.
  const variantImages=supplierState.available?await associateDraftVariantImages(p,token):{changed:0,pending:(p.variants?.nodes||[]).filter(v=>!v.image).length,reason:supplierState.reason};
- const existingImages=(p.media?.nodes||[]).filter(m=>String(m.mediaContentType||'')==='IMAGE'&&m.image?.url);
+ const existingImages=(p.media?.nodes||[]).filter(m=>String(m.mediaContentType||'')==='IMAGE'&&m.image?.url).slice(0,3);
  let media={count:existingImages.length,validation:existingImages.length?'preserved-existing':'not-run'};
  let imagesVerified=false;
  // Review retained images independently of supplier cost availability. Never
@@ -1901,6 +1901,26 @@ app.post('/api/brain/run-now',apiKey,async(_req,res)=>{
  try{res.json(await runUnifiedBrainCycle('manual'))}
  catch(error){res.status(502).json({status:'FAILED',reason:String(error?.message||'BRAIN_CYCLE_FAILED').slice(0,100),ad_spend_eur:0.00});}
 });
+async function uploadSelectedBannerToShopify({product,buffer,filename}){
+ if(!product?.id||!Buffer.isBuffer(buffer)||!buffer.length)throw new Error('BANNER_UPLOAD_INPUT_INVALID');
+ const current=(await shopifyGraphQL('query($id:ID!){product(id:$id){id title status tags}}',{id:product.id})).product;
+ if(!current||current.status!=='ACTIVE')throw new Error('BANNER_PRODUCT_NOT_ACTIVE');
+ const tags=(current.tags||[]).map(t=>String(t).trim().toLowerCase());
+ if(tags.includes('homestro-ai-rejected')||tags.includes('homestro-qa-rejected'))throw new Error('BANNER_PRODUCT_REJECTED');
+ const safeName=String(filename||('homestro-banner-'+Date.now()+'.png')).replace(/[^a-zA-Z0-9._-]/g,'-');
+ const staged=await shopifyGraphQL('mutation($input:[StagedUploadInput!]!){stagedUploadsCreate(input:$input){stagedTargets{url resourceUrl parameters{name value}} userErrors{field message}}}',{input:[{filename:safeName,mimeType:'image/png',httpMethod:'POST',resource:'IMAGE'}]});
+ const stageErrors=staged.stagedUploadsCreate?.userErrors||[];if(stageErrors.length)throw new Error('SHOPIFY_STAGED_UPLOAD_FAILED');
+ const target=staged.stagedUploadsCreate?.stagedTargets?.[0];if(!target?.url||!target?.resourceUrl)throw new Error('SHOPIFY_STAGED_TARGET_MISSING');
+ const form=new FormData();for(const p of target.parameters||[])form.append(p.name,p.value);
+ form.append('file',new Blob([buffer],{type:'image/png'}),safeName);
+ const uploaded=await fetch(target.url,{method:'POST',body:form});if(!uploaded.ok)throw new Error('SHOPIFY_BANNER_UPLOAD_HTTP_'+uploaded.status);
+ const created=await shopifyGraphQL('mutation($productId:ID!,$media:[CreateMediaInput!]!){productCreateMedia(productId:$productId,media:$media){media{... on MediaImage{id image{url}} mediaContentType status} mediaUserErrors{field message}}}',{productId:product.id,media:[{mediaContentType:'IMAGE',originalSource:target.resourceUrl,alt:'Homestro Werbeplakat – '+String(current.title||'Produkt').slice(0,100)}]});
+ const createErrors=created.productCreateMedia?.mediaUserErrors||[];if(createErrors.length)throw new Error('SHOPIFY_PRODUCT_MEDIA_CREATE_FAILED');
+ const media=created.productCreateMedia?.media?.[0];if(!media?.id)throw new Error('SHOPIFY_BANNER_MEDIA_ID_MISSING');
+ const reordered=await shopifyGraphQL('mutation($id:ID!,$moves:[MoveInput!]!){productReorderMedia(id:$id,moves:$moves){job{id} userErrors{field message}}}',{id:product.id,moves:[{id:media.id,newPosition:'0'}]});
+ const reorderErrors=reordered.productReorderMedia?.userErrors||[];if(reorderErrors.length)throw new Error('SHOPIFY_BANNER_REORDER_FAILED');
+ return {productId:product.id,mediaId:media.id,featured:true,url:media.image?.url||null};
+}
 void Promise.resolve(registerTelegramBot(app,{
  env:process.env,
  getStatus:async()=>{
@@ -1917,6 +1937,7 @@ void Promise.resolve(registerTelegramBot(app,{
   };
  },
   generateBanner:({product})=>generateBanner({product,env:process.env,assetDir:bannerAssetDir}),
+  uploadSelectedBanner:({product,buffer,filename})=>uploadSelectedBannerToShopify({product,buffer,filename}),
   publishBanner:({assetUrl,caption})=>publishOrganicImageDraft({assetUrl,caption},{env:process.env,getCredentials:()=>metaAccess.getCredentials(),onCredentialError:metaAccess.onCredentialError}),
  findProduct:async(term)=>{
   const raw=String(term).trim();
@@ -1924,9 +1945,9 @@ void Promise.resolve(registerTelegramBot(app,{
   const tail=raw.includes(marker)?raw.split(marker)[1]:'';
   const handle=tail.split('?')[0].split('#')[0].split('/')[0];
   const search=handle?'handle:'+handle:'title:'+raw.replaceAll('"',' ').replaceAll('\\',' ').trim();
-  const data=await shopifyGraphQL('query TelegramProductSearch($query:String!){products(first:10,query:$query){nodes{id title handle status onlineStoreUrl featuredImage{url altText} variants(first:30){nodes{price inventoryQuantity}}}}}',{query:search});
+  const data=await shopifyGraphQL('query TelegramProductSearch($query:String!){products(first:10,query:$query){nodes{id title handle status tags onlineStoreUrl featuredImage{url altText} variants(first:30){nodes{price inventoryQuantity}}}}}',{query:search});
   const products=data?.products?.nodes||[];
-  return products.find(p=>p.status==='ACTIVE'&&p.onlineStoreUrl&&
+  return products.find(p=>p.status==='ACTIVE'&&!(p.tags||[]).some(t=>['homestro-ai-rejected','homestro-qa-rejected'].includes(String(t).trim().toLowerCase()))&&p.onlineStoreUrl&&
     (p.variants?.nodes||[]).some(v=>Number(v.inventoryQuantity)>0))||null;
  }
 })).catch(error=>console.warn('[telegram] INITIALIZATION_FAILED '+String(error?.message||'INIT_FAILED')));
