@@ -497,10 +497,7 @@ async function imageIsRelevant(url,input,pageContext,verifiedJpeg=null){
       console.warn('OPENAI_QUOTA_EXHAUSTED fallback='+String(verifiedJpeg?'verified_shopify_jpeg_available':'no_verified_shopify_jpeg'));
       return Boolean(verifiedJpeg);
      }
-     if(attempt===2)return false;
-     const retryAfter=Number(r.headers.get('retry-after'));
-     const delay=Number.isFinite(retryAfter)&&retryAfter>0?Math.min(30000,retryAfter*1000):Math.min(15000,3000*(attempt+1));
-     await new Promise(resolve=>setTimeout(resolve,delay));continue;
+     return false;
     }
     if(!r.ok){
      const error=d?.error||{},code=String(error.code||''),type=String(error.type||'');
@@ -517,40 +514,6 @@ async function imageIsRelevant(url,input,pageContext,verifiedJpeg=null){
   }
   return false;
  });
-}
-async function generateHomestroImage(input,title,pageContext){
- if(!process.env.OPENAI_API_KEY) return null;
- const model=process.env.OPENAI_IMAGE_MODEL||'gpt-image-1';
- const prompt='Create a clean, realistic premium e-commerce product photo for Homestro.de. Show ONLY the actual product described below, centered and clearly visible, suitable for a German online shop. No text anywhere in the image, no letters, no numbers, no Chinese/Japanese/Korean characters, no English, no logos, no watermark, no labels, no packaging with writing, no UI, no collage. Neutral professional studio background, natural realistic lighting, product-focused, photorealistic. Product: '+String(title||input?.title||'').slice(0,500)+'. Category: '+String(input?.category||input?.productType||'').slice(0,300)+'. Source context: '+String(pageContext||'').slice(0,2500);
- try{
-  const r=await fetch('https://api.openai.com/v1/images/generations',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+process.env.OPENAI_API_KEY},body:JSON.stringify({model,prompt,size:'1024x1024',n:1})});
-  const raw=await r.text();let d={};try{d=JSON.parse(raw);}catch{return null;}
-  if(!r.ok){console.error('IMAGE GENERATION HTTP',r.status,raw.slice(0,700));return null;} if(!d.data?.[0]?.b64_json){console.error('IMAGE GENERATION NO DATA',raw.slice(0,700));return null;}
-  return 'data:image/png;base64,'+d.data[0].b64_json;
- }catch(e){console.error('IMAGE GENERATION ERROR',e.message);return null;}
-}
-async function uploadGeneratedImageToShopify(productId,dataUrl,title,token,index){
- const b64=String(dataUrl||'').replace(/^data:image\/png;base64,/i,'');
- if(!b64)return null;
- const filename='homestro-ai-'+Date.now()+'-'+index+'.png';
- const staged=await shopifyGraphQL('mutation($input:[StagedUploadInput!]!){stagedUploadsCreate(input:$input){stagedTargets{url resourceUrl parameters{name value}} userErrors{field message}}}',{input:[{filename,mimeType:'image/png',httpMethod:'POST',resource:'IMAGE'}]},token);
- const se=staged.stagedUploadsCreate.userErrors||[];
- if(se.length)throw Object.assign(new Error('Shopify staged upload failed.'),{status:400,details:se});
- const target=staged.stagedUploadsCreate.stagedTargets?.[0]; if(!target?.url||!target?.resourceUrl)throw new Error('Shopify returned no staged upload target.');
- const form=new FormData();
- for(const p of (target.parameters||[]))form.append(p.name,p.value);
- form.append('file',new Blob([Buffer.from(b64,'base64')],{type:'image/png'}),filename);
- const up=await fetch(target.url,{method:'POST',body:form}); if(!up.ok)throw new Error('Generated image upload failed (HTTP '+up.status+').');
- const mediaCreate=await shopifyGraphQL('mutation($productId:ID!,$media:[CreateMediaInput!]!){productCreateMedia(productId:$productId,media:$media){media{... on MediaImage{id image{url} alt} mediaContentType status}mediaUserErrors{field message}}}',{productId,media:[{mediaContentType:'IMAGE',originalSource:target.resourceUrl,alt:String(title||'Homestro Produkt')}]},token);
- const me=mediaCreate.productCreateMedia?.mediaUserErrors||[];
- if(me.length)throw Object.assign(new Error('Shopify product image creation failed.'),{status:400,details:me});
- const mediaId=mediaCreate.productCreateMedia?.media?.[0]?.id; if(!mediaId)throw new Error('Shopify did not return generated product image ID.');
- for(let i=0;i<10;i++){
-  const q=await shopifyGraphQL('query($id:ID!){node(id:$id){... on MediaImage{id image{url}}}}',{id:mediaId},token);
-  const url=q.node?.image?.url; if(url)return url;
-  await new Promise(r=>setTimeout(r,1000));
- }
- return null;
 }
 async function addMedia(productId,input,title,token){
  const found=await discoverImages({...input,title});
