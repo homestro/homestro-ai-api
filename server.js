@@ -36,6 +36,7 @@ const {syncMetaCatalog}=require('./meta-catalog-sync');
 const {registerShopOptimizer}=require('./shop-optimizer');
 const {registerShopifyCustomerChat}=require('./shopify-customer-chat');
 const {registerTelegramBot}=require('./telegram-bot');
+const {registerSeoBlogAutomation}=require('./seo-blog-automation');
 const {generateBanner,ESTIMATED_COST_USD_TOTAL}=require('./banner-generator');
 const {publishOrganicImageDraft}=require('./meta-organic');
 const cors=require('cors');
@@ -65,6 +66,7 @@ function validateIdToken(token){const c=cfg();if(!token||!c.clientSecret)throw n
 async function exchangeIdToken(idToken,payload){const c=cfg(),shop=new URL(payload.dest).hostname;const r=await fetch(`https://${shop}/admin/oauth/access_token`,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({client_id:c.clientId,client_secret:c.clientSecret,grant_type:'urn:ietf:params:oauth:grant-type:token-exchange',subject_token:idToken,subject_token_type:'urn:shopify:params:oauth:token-type:id_token',requested_token_type:'urn:shopify:params:oauth:token-type:offline-access-token',expiring:'1'})});const d=await r.json();if(!r.ok||!d.access_token)throw Object.assign(new Error('Token exchange failed'),{status:r.status===400?401:502});return{token:d.access_token,shop};}
 async function getRequestToken(req){const a=req.get('authorization')||'',id=a.startsWith('Bearer ')?a.slice(7):'';const payload=validateIdToken(id);return exchangeIdToken(id,payload);}
 async function shopifyGraphQL(query,variables={},overrideToken){const c=cfg();if(!c.domain)throw Object.assign(new Error('Shopify is not configured.'),{status:503});const token=overrideToken||await getClientToken();const r=await fetch(`https://${c.domain}/admin/api/2026-07/graphql.json`,{method:'POST',headers:{'Content-Type':'application/json','X-Shopify-Access-Token':token},body:JSON.stringify({query,variables})});const raw=await r.text();let d={};try{d=JSON.parse(raw);}catch(e){throw Object.assign(new Error('Shopify GraphQL returned non-JSON HTTP '+r.status+' '+raw.slice(0,180)),{status:502});}if(!r.ok||d.errors?.length)throw Object.assign(new Error(d.errors?.map(x=>x.message).join('; ')||`Shopify HTTP ${r.status}`),{status:502});return d.data;}
+const seoBlogAutomation=registerSeoBlogAutomation({graphql:shopifyGraphQL,env:process.env});
 function apiKey(req,res,next){const k=process.env.HOMESTRO_API_KEY,a=req.get('authorization')||'';if(!k)return res.status(503).json({ok:false,error:'API key is not configured.'});if(a==='Bearer '+k)return next();return res.status(401).json({ok:false,error:'Unauthorized'});}
 registerShopOptimizer(app,{graphql:shopifyGraphQL,apiKey});
 registerShopifyCustomerChat(app,{graphql:shopifyGraphQL});
@@ -1906,6 +1908,7 @@ void Promise.resolve(registerTelegramBot(app,{
  },
   generateBanner:({product})=>generateBanner({product,env:process.env,assetDir:bannerAssetDir}),
   bannerEstimateUSD:ESTIMATED_COST_USD_TOTAL,
+  generateMsHandwerkArticle:topic=>seoBlogAutomation.generateMsHandwerkArticle(topic),
   uploadSelectedBanner:({product,buffer,filename})=>uploadSelectedBannerToShopify({product,buffer,filename}),
   publishBanner:({assetUrl,caption})=>publishOrganicImageDraft({assetUrl,caption},{env:process.env,getCredentials:()=>metaAccess.getCredentials(),onCredentialError:metaAccess.onCredentialError}),
  findProduct:async(term)=>{
