@@ -1,4 +1,5 @@
 import {log} from './core.js';
+import {extractMedia,carouselAssetKey} from './media.js';
 
 // Owner instruction 2026-10-08: media-rights evidence is audit metadata,
 // not a required receipt or Shopify tag for organic publication.
@@ -15,9 +16,64 @@ export function publicationWindow(now=new Date()) {
   return hour>=9 && hour<22;
 }
 
+// Select only already-prepared CatalogBrain records with current Shopify source data,
+// German copy, and a queued photo post whose rendered assets map to source product photos.
+// This mutates only the in-memory allowlist; it does not create media or call a provider.
+export async function autoSelectTopPrepared(store,cfg,limit=10) {
+  if(!cfg.autonomyEnabled || (cfg.organicPublishProductIds||[]).length) return [];
+  const max=Math.max(1,Math.min(10,Number.isInteger(limit)?limit:10));
+  const candidates=(await store.pool.query(`SELECT p.id,p.document,b.decision,b.priority
+    FROM marketing_catalog_brain b JOIN marketing_products p ON p.id=b.product_id
+    WHERE b.state='prepared' AND b.decision->>'eligible'='true'
+      AND p.status='ready' AND p.document->>'status'='ACTIVE'
+      AND COALESCE(p.document->>'rejected','false')<>'true'
+      AND p.document->>'revision'=b.source_revision
+      AND p.document->>'revision'=b.decision->>'revision'
+    ORDER BY b.priority DESC,p.id ASC LIMIT $1`,[Math.min(100,max*10)])).rows;
+  const selected=[];
+  for(const row of candidates) {
+    if(selected.length>=max)break;
+    const product=row.document||{},copy=product.localized||{};
+    if(product.status!=='ACTIVE' || product.rejected===true ||
+      !product.revision || row.decision?.eligible!==true ||
+      copy.language!=='de' || typeof copy.title!=='string' || !copy.title.trim() ||
+      typeof copy.hook!=='string' || !copy.hook.trim())continue;
+    const source=extractMedia(Array.isArray(product.media)?product.media:[]);
+    if(!source.images.length)continue;
+    const sourceKeys=new Set(source.images.map(carouselAssetKey));
+    const posts=(await store.pool.query(`SELECT id,channel,payload FROM marketing_posts
+      WHERE product_id=$1 AND status='draft_queued'
+        AND channel IN ('facebook','instagram')
+        AND payload->>'productRevision'=$2
+        AND COALESCE(payload->>'importedMedia','false')<>'true'
+        AND COALESCE(payload->>'format','') IN ('image','carousel')
+        AND COALESCE(payload->>'videoURL','')=''
+      ORDER BY created_at DESC LIMIT 10`,[row.id,product.revision])).rows;
+    const hasVerifiedPhotoPost=posts.some(post=>{
+      const payload=post.payload||{},images=payload.imageURLs;
+      if(typeof payload.caption!=='string' || !payload.caption.includes(copy.hook) ||
+        !Array.isArray(images) || images.length<1 || images.length>10)return false;
+      return images.every(raw=>{
+        try {
+          const u=new URL(raw),match=u.pathname.match(/^\/marketing-assets\/([a-f0-9]{64})\.jpg$/);
+          return u.origin===cfg.publicOrigin && !u.search && !u.hash &&
+            !u.username && !u.password && Boolean(match && sourceKeys.has(match[1]));
+        } catch { return false; }
+      });
+    });
+    if(!hasVerifiedPhotoPost)continue;
+    selected.push({productId:row.id,title:String(copy.title).replace(/\s+/g,' ').trim().slice(0,140)});
+  }
+  cfg.organicPublishProductIds=selected.map(x=>x.productId);
+  log('AUTONOMY_PREPARED_PRODUCTS_SELECTED',{policy:'homestro-reviewed-organic-v1',
+    count:selected.length,limit:max,products:selected,adSpendEUR:0,paidGenerationPerformed:false});
+  return cfg.organicPublishProductIds;
+}
+
 // Consent applies to reviewed source material only. Changed copy still passes ingestion gates.
 export async function approveReviewed(store,cfg) {
   if(!cfg.autonomyEnabled)return;
+  if(!(cfg.organicPublishProductIds||[]).length)await autoSelectTopPrepared(store,cfg,10);
   const result=await store.pool.query(`UPDATE marketing_posts s
     SET status='approved',approved_by='auto-verified-shopify-organic-v1',approved_at=now(),updated_at=now(),
       payload=jsonb_set(jsonb_set(s.payload,'{requiresReview}','false'::jsonb),'{adSpendEUR}','0'::jsonb)
