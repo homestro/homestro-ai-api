@@ -153,6 +153,18 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,searchPr
     if(!response.ok||data.ok!==true)throw new Error('TELEGRAM_SEND_PHOTO_FAILED');
     return data.result;
   };
+  const sendVideo=async(chatId,video,caption,replyMarkup)=>{
+    const form=new FormData();
+    form.append('chat_id',String(chatId));
+    form.append('video',new Blob([video],{type:'video/mp4'}),'homestro-story-15s.mp4');
+    form.append('caption',String(caption||'').slice(0,1000));
+    form.append('supports_streaming','true');
+    if(replyMarkup)form.append('reply_markup',JSON.stringify(replyMarkup));
+    const response=await fetch('https://api.telegram.org/bot'+token+'/sendVideo',{method:'POST',body:form,signal:AbortSignal.timeout(90000)});
+    const data=await response.json();
+    if(!response.ok||data.ok!==true)throw new Error('TELEGRAM_SEND_VIDEO_FAILED');
+    return data.result;
+  };
   const send=async(chatId,text,replyMarkup)=>{
     const value=String(text||'').slice(0,MAX_MESSAGE_LENGTH);
     try{
@@ -184,29 +196,43 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,searchPr
     const estimate=Number(bannerEstimateUSD);
     const cost=Number.isFinite(estimate)?estimate.toFixed(2):'0.07';
     const lead=lang==='cs'?'Produkt nalezen a ověřen v Shopify.':'Produkt in Shopify gefunden und geprüft.';
-    const approval=lang==='cs'?'Po kliknutí se spustí placená AI generace všech tří plakátů. Shopify se změní až po tvém následném výběru plakátu.':'Mit dem Klick startest du die kostenpflichtige KI-Erstellung aller drei Plakate. Shopify wird erst nach deiner anschließenden Auswahl geändert.';
-    const button=lang==='cs'?'🎨 Vygenerovat 3 profi plakáty (cca 0,07 $)':'🎨 3 Profi-Plakate generieren (ca. 0,07 $)';
+    const approval=lang==='cs'?'Po kliknutí se spustí placená AI generace šesti navazujících fotek. Video se sestaví lokálně bez dalších nákladů OpenAI. Shopify se změní až po tvém následném výběru nebo potvrzení karuselu.':'Mit dem Klick startest du die kostenpflichtige KI-Erstellung von sechs zusammenhängenden Bildern. Das Video wird lokal ohne zusätzliche OpenAI-Kosten erstellt. Shopify wird erst nach deiner anschließenden Auswahl oder Karussell-Freigabe geändert.';
+    const button=lang==='cs'?'🎨 Vygenerovat 6 profi fotek + Video (cca 0,14 $)':'🎨 6 Profi-Fotos + Video generieren (ca. 0,14 $)';
     const productInfo=lang==='cs'?'Produkt: '+product.title+'\nCena: '+price+'\nShopify: ACTIVE · hlavní fotka ověřena · skladem':'Produkt: '+product.title+'\nPreis: '+price+'\nShopify: ACTIVE · Hauptbild geprüft · auf Lager';
-    const costLine=lang==='cs'?'Odhad AI nákladů za 3 fotorealistické plakáty: cca $':'Geschätzte KI-Kosten für 3 fotorealistische Plakate: ca. $';
+    const costLine=lang==='cs'?'Odhad AI nákladů za 6 fotorealistických scén: cca $':'Geschätzte KI-Kosten für 6 fotorealistische Szenen: ca. $';
     await send(chatId,lead+'\n\n'+productInfo+'\n\n'+adDraft(product)+'\n\n'+costLine+cost+'.\n'+approval,{inline_keyboard:[[{text:button,callback_data:'banner_generate:'+id}]]});
     return true;
   };
   const generateApprovedBanner=async(chatId,id,item)=>{
     const lang=item.language||'cs';
     if(Date.now()-item.createdAt>30*60*1000){pendingBanners.delete(id);await send(chatId,lang==='cs'?'Potvrzení vypršelo. Pošli znovu název produktu.':'Die Freigabe ist abgelaufen. Bitte sende den Produktnamen erneut.');return;}
-    if(item.generating){await send(chatId,lang==='cs'?'Generování tří plakátů už probíhá.':'Die drei Plakate werden bereits erstellt.');return;}
+    if(item.generating){await send(chatId,lang==='cs'?'Generování šesti fotek už probíhá.':'Die sechs Fotos werden bereits erstellt.');return;}
     if(item.generationAttempted){await send(chatId,lang==='cs'?'Generování už bylo jednou spuštěno. Nebudu opakovat placený požadavek.':'Die kostenpflichtige Generierung wurde bereits gestartet und wird nicht wiederholt.');return;}
     item.generationAttempted=true;item.generating=true;
     try{
       const result=await generateBanner({product:item.product});
       const variants=Array.isArray(result?.variants)?result.variants:[];
-      if(variants.length!==3||variants.some(v=>!Buffer.isBuffer(v.buffer)))throw new Error('BANNER_THREE_VARIANTS_REQUIRED');
+      if(variants.length!==6||variants.some(v=>!Buffer.isBuffer(v.buffer)))throw new Error('BANNER_SIX_SCENES_REQUIRED');
       item.generating=false;item.confirmed=true;item.variants=variants;
       for(let i=0;i<variants.length;i++){
         const variant=variants[i];
-        await sendPhoto(chatId,variant.buffer,'HOMESTRO · '+['EDEL','STIMMUNG','PLAKATIV'][i]+'\n'+item.product.title+'\nab '+result.price+' € | homestro.de',{inline_keyboard:[[{text:'Vybrat '+(i+1),callback_data:'banner_select:'+id+':'+i}]]});
+        await sendPhoto(chatId,variant.buffer,'HOMESTRO · SZENE '+(i+1)+'/6 · '+['HOOK','LIFESTYLE','DETAIL','BENEFIT','STIMMUNG','CALL TO ACTION'][i]+'\\n'+item.product.title+'\\n'+(i===0?'ab '+result.price+' € | ':'')+'homestro.de',{inline_keyboard:[[{text:'Vybrat '+(i+1),callback_data:'banner_select:'+id+':'+i}]]});
       }
-      await send(chatId,lang==='cs'?'Všechny tři plakáty jsou hotové. Vyber 1, 2 nebo 3. Teprve poté se vybraný plakát nahraje do Shopify jako první fotografie.':'Alle drei Plakate sind fertig. Wähle 1, 2 oder 3. Erst danach wird das ausgewählte Motiv als erstes Shopify-Bild hochgeladen.');
+      try {
+        if(typeof createBannerVideo!=='function')throw new Error('BANNER_VIDEO_ENCODER_UNAVAILABLE');
+        const video=await createBannerVideo({variants});
+        item.video=video;
+        const keyboard={inline_keyboard:[
+          [{text:'🎠 Nahrát všech 6 fotek jako Karusel do Shopify',callback_data:'banner_carousel:'+id}],
+          [{text:'Vybrat 1',callback_data:'banner_select:'+id+':0'},{text:'Vybrat 2',callback_data:'banner_select:'+id+':1'},{text:'Vybrat 3',callback_data:'banner_select:'+id+':2'}],
+          [{text:'Vybrat 4',callback_data:'banner_select:'+id+':3'},{text:'Vybrat 5',callback_data:'banner_select:'+id+':4'},{text:'Vybrat 6',callback_data:'banner_select:'+id+':5'}]
+        ]};
+        await sendVideo(chatId,video,'HOMESTRO · 6 SCENEN · 15 SEKUND · '+item.product.title,keyboard);
+      } catch(videoError) {
+        console.warn('[telegram] BANNER_VIDEO_FAILED '+String(videoError?.message||'FAILED'));
+        await send(chatId,lang==='cs'?'Šest fotek je hotových, ale video se nepodařilo sestavit: '+String(videoError?.message||'VIDEO_FAILED')+'. Fotky můžeš nahrát jednotlivě nebo jako karusel.':'Sechs Fotos sind fertig, aber das Video konnte nicht erstellt werden: '+String(videoError?.message||'VIDEO_FAILED')+'. Du kannst die Bilder einzeln oder als Karussell hochladen.',{inline_keyboard:[[{text:'🎠 Nahrát všech 6 fotek jako Karusel do Shopify',callback_data:'banner_carousel:'+id}]]});
+      }
+      await send(chatId,lang==='cs'?'Všech 6 scén je hotových. Video je sestavené lokálně. Vyber jednu fotku pro hlavní pozici nebo nahraj celý karusel.':'Alle sechs Szenen sind fertig. Das Video wurde lokal erstellt. Wähle ein Bild als Titelbild oder lade das gesamte Karussell hoch.');
     }catch(error){item.generating=false;console.warn('[telegram] BANNER_GENERATION_FAILED '+String(error?.message||'FAILED'));await send(chatId,(lang==='cs'?'Generování plakátů selhalo: ':'Die Banner-Erstellung ist fehlgeschlagen: ')+String(error?.message||'BANNER_GENERATION_FAILED')+'.');}
   };
   app.post('/webhooks/telegram',async(req,res)=>{
@@ -224,6 +250,18 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,searchPr
         if(!item){await send(callbackChatId,'Dieser Banner-Entwurf ist abgelaufen. Bitte /banner erneut senden.');return;}
         if(action==='banner_generate'){
           await generateApprovedBanner(callbackChatId,id,item);
+          return;
+        }
+        if(action==='banner_carousel'){
+          if(!item.confirmed||!Array.isArray(item.variants)||item.variants.length!==6){await send(callbackChatId,'Sechs freigegebene Bilder sind nicht verfügbar.');return;}
+          if(item.uploading){await send(callbackChatId,'Der Shopify-Upload läuft bereits.');return;}
+          if(typeof uploadBannerCarousel!=='function'){await send(callbackChatId,'Shopify-Karussell-Upload ist in diesem Deployment nicht verfügbar.');return;}
+          item.uploading=true;
+          try{
+            const result=await uploadBannerCarousel({product:item.product,variants:item.variants});
+            await send(callbackChatId,'Shopify-Karussell erfolgreich hochgeladen und Reihenfolge 1–6 verifiziert. Produkt: '+item.product.title+'\\n'+(result.urls||[]).join('\\n'));
+            pendingBanners.delete(id);
+          }catch(error){item.uploading=false;await send(callbackChatId,'Karussell-Upload fehlgeschlagen: '+String(error?.message||'SHOPIFY_CAROUSEL_UPLOAD_FAILED')+'. Es wurde nichts veröffentlicht.');}
           return;
         }
         if(action==='banner_select'){
@@ -267,7 +305,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,searchPr
       const command=text.split(/\s+/)[0].split('@')[0].toLowerCase();
       const splitAt=text.indexOf(' '),argument=splitAt<0?'':text.slice(splitAt+1).trim();
       if(['/start','/help'].includes(command)) {
-        await send(chatId,'Homestro Marketing-Assistent\nNapiš jednoduše název produktu nebo požadavek česky či německy – například „Erazer XP6“ nebo „udělej marketing na Erazer XP6“. Najdu produkt, připravím německé texty pro Facebook a Instagram a nabídnu tlačítko pro tři AI plakáty. Placená generace se spustí až po kliknutí.\n/report – stav pilota\n/inzerat – Kleinanzeigen návrhy pro MS Handwerk');
+        await send(chatId,'Homestro Marketing-Assistent\nNapiš jednoduše název produktu nebo požadavek česky či německy – například „Erazer XP6“ nebo „udělej marketing na Erazer XP6“. Najdu produkt, připravím německé texty pro Facebook a Instagram a nabídnu tlačítko pro šest AI fotek a video. Placená generace se spustí až po kliknutí.\n/report – stav pilota\n/inzerat – Kleinanzeigen návrhy pro MS Handwerk');
         return;
       }
       if(command==='/inzerat') {

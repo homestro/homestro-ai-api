@@ -6,7 +6,7 @@ const MODEL = 'gpt-image-2.5-sunburst';
 const QUALITY = 'medium';
 const SIZE = '1024x1024';
 const ESTIMATED_COST_USD_PER_VARIANT = 0.023;
-const ESTIMATED_COST_USD_TOTAL = ESTIMATED_COST_USD_PER_VARIANT * 3;
+const ESTIMATED_COST_USD_TOTAL = ESTIMATED_COST_USD_PER_VARIANT * 6;
 
 const clean = value => String(value || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 
@@ -19,34 +19,36 @@ function priceFor(product) {
   return amount.toLocaleString('de-DE', {minimumFractionDigits:2, maximumFractionDigits:2});
 }
 
-function headlineFor(title, template) {
+function headlineFor(title, scene) {
   const t = clean(title).toLowerCase();
-  if (template === 1) {
-    if (/auto|fahrzeug|lenkrad|kfz|motor/.test(t)) return 'Geschenkidee für echte Autofans';
-    if (/licht|lampe|leucht/.test(t)) return 'Geschenkidee für stilvolles Licht';
-    return 'Geschenkidee für besondere Momente';
-  }
-  if (template === 2) {
-    if (/auto|fahrzeug|lenkrad|kfz|motor/.test(t)) return 'Mehr Fahrfreude. Jeden Tag.';
-    if (/licht|lampe|leucht/.test(t)) return 'Licht, das Atmosphäre schafft.';
-    return 'Mach deinen Alltag besonders.';
-  }
-  if (/geschenk|auto|fahrzeug|motor/.test(t)) return 'Das perfekte Geschenk wartet!';
-  return 'Entdecke deinen neuen Favoriten!';
+  const headlines = [
+    /auto|fahrzeug|lenkrad|kfz|motor/.test(t) ? 'Für echte Autofans gemacht' : 'Entdecke deinen neuen Favoriten',
+    /licht|lampe|leucht/.test(t) ? 'Das richtige Licht im Alltag' : 'Passt in deinen Alltag',
+    'Qualität im Blick. Details, die zählen.',
+    'Mehr Komfort. Weniger Aufwand.',
+    'Eine Geschenkidee mit Stil.',
+    'Jetzt entdecken'
+  ];
+  return headlines[scene - 1] || headlines[0];
 }
 
-function promptFor(product, template) {
+function promptFor(product, scene) {
   const title = clean(product.title).slice(0, 120);
   const price = priceFor(product);
-  const headline = headlineFor(title, template);
-  const productPreservation = 'Nutze das beigefügte Shopify-Produktfoto als verbindliche Referenz. Das Produkt selbst muss pixelgetreu in Form, Proportionen, Farbe, Material, Oberflächen, Details, Logos und Zubehör erhalten bleiben. Erfinde, ergänze, entferne oder verändere keinerlei Produktmerkmale. Verändere ausschließlich Umgebung, Licht, Schatten und Werbegestaltung. Das Produkt muss vollständig sichtbar, scharf und der klare Blickfang sein. Fotorealistische Premium-E-Commerce-Kampagne, professionelle Art Direction, realistische Perspektive und physikalisch plausible Kontaktschatten. Alle sichtbaren Werbetexte exakt auf Deutsch, korrekt geschrieben und gut lesbar. Keine zusätzlichen erfundenen Angaben, Rabatte, Bewertungen, Siegel oder technischen Eigenschaften. Produktname: "' + title + '".';
-  if (template === 1) {
-    return productPreservation + ' Erzeuge ein hochwertiges quadratisches Werbeplakat im Stil einer luxuriösen Weihnachts- und Abendkampagne. Setze das Produkt in eine edle dunkle Szene mit warmen, unscharfen goldenen Bokeh-Lichtern, dezentem Tannengrün und einer geschmackvollen Geschenkbox mit roter Schleife im Hintergrund. Dramatische weiche Studiobeleuchtung, feine realistische Schatten, elegante Tiefenschärfe. Oben ein großer, hochwertig gesetzter weißer moderner Serifenschriftzug mit exakt diesem Text: "' + headline + '". Links unten ein gut lesbares abgerundetes rotes Preislabel mit exakt: "ab ' + price + ' €". Rechts unten klein, weiß und sauber: "homestro.de". Premium, elegant, nicht überladen.';
-  }
-  if (template === 2) {
-    return productPreservation + ' Erzeuge ein fotorealistisches atmosphärisches Lifestyle-Werbefoto. Platziere das Produkt glaubwürdig in einer passenden echten Nutzungsszene: gemütliches hochwertiges Zuhause oder authentische Werkstatt, rustikale Holzoberflächen wo passend, warme Lichtquellen und kleine natürliche Details im Hintergrund, realistische Tiefenschärfe und weiche Schatten. Die Umgebung muss zum konkreten Produkt passen, keine unpassenden Requisiten. Oben ein dynamischer, handschriftlich wirkender weißer Slogan mit exakt diesem Text: "' + headline + '", darunter eine feine weiße Unterstreichung. Unten mittig dezent und klar lesbar der Produktname "' + title + '" und darunter "homestro.de". Keine Preisangabe.';
-  }
-  return productPreservation + ' Erzeuge ein starkes, modernes, fotorealistisches deutsches Verkaufsplakat mit sattem Homestro-Rot als Hintergrund, subtilen weißen Schneeflocken und zurückhaltenden grafischen Partikeln. Das Produkt steht groß und prominent im unteren mittleren Bildbereich, mit sauberem realistischem Bodenkontakt und weichem sichtbarem Schatten. Oben ein riesiger fetter weißer aufmerksamkeitsstarker Schriftzug mit exakt diesem Text: "' + headline + '". Direkt darunter ein weißer abgerundeter Button mit dunkler Schrift und exakt diesem CTA: "Jetzt entdecken". Ganz unten mittig sauber und gut lesbar: "homestro.de". Hoher Kontrast, klare Hierarchie, professionelles Retail-Kampagnendesign.';
+  const headline = headlineFor(title, scene);
+  const facts = clean(product.description || '').slice(0, 1200);
+  const preservation = 'Nutze das beigefügte Shopify-Produktfoto als verbindliche Referenz. Das Produkt muss in Form, Proportionen, Farbe, Material, Oberflächen, Details, Logos und Zubehör pixelgetreu erhalten bleiben. Erfinde, ergänze, entferne oder verändere keinerlei Produktmerkmale. Verändere nur Umgebung, Licht, Schatten und Werbegestaltung. Produktname: "' + title + '". Fotorealistische Premium-E-Commerce-Kampagne, professionelle Art Direction, realistische Perspektive und physikalisch plausible Kontaktschatten. Einheitliche visuelle Identität über alle sechs Szenen: gleiche warme Key-Light-Richtung von links oben, dezentes Homestro-Rot als wiederkehrender Akzent, hochwertige neutrale Farbpalette, konsistente Kontrastkurve und Tiefenschärfe. Alle sichtbaren Texte exakt auf Deutsch. Keine erfundenen technischen Daten, Rabatte, Bewertungen, Siegel oder Garantien.';
+  const verifiedFacts = facts ? ' Verwende für technische Detailaussagen ausschließlich diese Shopify-Produktbeschreibung: "' + facts + '". Wenn dort kein konkreter Parameter genannt ist, zeige nur sichtbare Material- und Verarbeitungsdetails ohne Zahlen oder Behauptungen.' : ' Es liegen keine verifizierten technischen Daten vor. Erfinde keine Parameter und konzentriere die Detaildarstellung auf tatsächlich sichtbare Verarbeitung.';
+  const scenes = {
+    1: 'Szene 1/6 – HOOK: Premium-Opener, dramatische dunkle Studio- und Lifestyle-Kulisse mit warmen goldenen Bokeh-Lichtern, Produkt groß und vollständig sichtbar. Oben ein prägnanter weißer Haupttitel "' + headline + '". Links unten klares rotes Preislabel exakt "ab ' + price + ' €". Unten klein "homestro.de". Sofortiger visueller Einstieg, luxuriös und hochwertig.',
+    2: 'Szene 2/6 – LIFESTYLE: Das identische Produkt in glaubwürdiger alltäglicher Verwendung, passend zur tatsächlichen Produktart. Natürliche Umgebung, authentische menschliche Interaktion nur wenn sinnvoll, warme Lichtstimmung und dieselbe Farbwelt. Text "' + headline + '" und dezenter Produktname. Keine unpassenden Requisiten.',
+    3: 'Szene 3/6 – DETAIL: Makro-nahe Premiumaufnahme mit Fokus auf tatsächlich sichtbare Verarbeitung, Oberflächen, Anschlüsse oder Bedienelemente. Technische Aussagen nur, falls sie in der verifizierten Shopify-Beschreibung stehen. Headline "' + headline + '". Klare, aufgeräumte Infografik ohne erfundene Werte.',
+    4: 'Szene 4/6 – BENEFIT: Zeige einen konkreten, plausiblen Nutzungsvorteil des Produkts in einer realistischen Alltagssituation. Der Nutzen muss aus Produkttyp und bestätigter Beschreibung ableitbar sein; keine überzogenen Versprechen. Headline "' + headline + '".',
+    5: 'Szene 5/6 – STIMMUNG: Atmosphärische, emotionale Premiumszene mit warmer Abendbeleuchtung und geschmackvoller Geschenk- oder Wohlfühlstimmung. Produkt bleibt klar erkennbar und unverändert. Headline "' + headline + '".',
+    6: 'Szene 6/6 – CALL TO ACTION: Markanter Abschluss derselben Kampagne, Produkt groß und vollständig sichtbar, kräftiger aber edler Homestro-Rot-Akzent, klare weiße Typografie. Exakter CTA "Jetzt entdecken" und gut lesbar "homestro.de". Kein zusätzlicher Preis oder unbelegtes Angebot.'
+  };
+  if (!Number.isInteger(scene) || !scenes[scene]) throw new Error('BANNER_SCENE_INVALID');
+  return preservation + verifiedFacts + ' ' + scenes[scene] + ' Quadratisches Werbemotiv 1:1, sauberes Layout mit ausreichend Freiraum, keine abgeschnittenen Produktteile, keine Wasserzeichen.';
 }
 
 async function generateEditedVariant({product, sourceImage, sourceMimeType, template, env}) {
@@ -94,7 +96,7 @@ async function generateBanner({product, env=process.env}) {
   if (!photo.length || photo.length > 20*1024*1024) throw new Error('SHOPIFY_PRODUCT_IMAGE_SIZE_INVALID');
   const variants = [];
   // Deliberately sequential, one request per variant, no automatic retries.
-  for (const template of [1,2,3]) {
+  for (const template of [1,2,3,4,5,6]) {
     const edited = await generateEditedVariant({product,sourceImage:photo,sourceMimeType:type,template,env});
     if (!edited.buffer.length) throw new Error('OPENAI_IMAGE_EDIT_EMPTY_BUFFER');
     const id = crypto.randomUUID().replace(/-/g,'');
@@ -115,11 +117,11 @@ async function generateBanner({product, env=process.env}) {
     quality:QUALITY,
     size:SIZE,
     estimatedCostUSD:ESTIMATED_COST_USD_TOTAL,
-    costEstimateLabel:'approximately USD 0.07 for all three variants; actual token billing varies'
+    costEstimateLabel:'approximately USD 0.14 for all six variants; actual token billing varies'
   };
 }
 
 module.exports = {
   generateBanner, priceFor, headlineFor, promptFor,
-  MODEL, QUALITY, SIZE, ESTIMATED_COST_USD_TOTAL
+  MODEL, QUALITY, SIZE, ESTIMATED_COST_USD_TOTAL, ESTIMATED_COST_USD_PER_VARIANT
 };

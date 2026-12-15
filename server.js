@@ -1889,6 +1889,42 @@ async function uploadSelectedBannerToShopify({product,buffer,filename}){
  if(firstMedia!==media.id)throw new Error('SHOPIFY_BANNER_NOT_FEATURED_FIRST');
  return {productId:product.id,mediaId:media.id,featured:true,url:media.image?.url||null};
 }
+async function uploadBannerCarouselToShopify({product,variants}) {
+ if(!product?.id||!Array.isArray(variants)||variants.length!==6||variants.some(v=>!Buffer.isBuffer(v.buffer)||!v.buffer.length))throw new Error('SHOPIFY_CAROUSEL_INPUT_INVALID');
+ const current=(await shopifyGraphQL('query($id:ID!){product(id:$id){id title status tags}}',{id:product.id})).product;
+ if(!current||current.status!=='ACTIVE')throw new Error('BANNER_PRODUCT_NOT_ACTIVE');
+ const tags=(current.tags||[]).map(t=>String(t).trim().toLowerCase());
+ if(tags.includes('homestro-ai-rejected')||tags.includes('homestro-qa-rejected'))throw new Error('BANNER_PRODUCT_REJECTED');
+ const staged=await shopifyGraphQL('mutation($input:[StagedUploadInput!]!){stagedUploadsCreate(input:$input){stagedTargets{url resourceUrl parameters{name value}} userErrors{field message}}}',{input:variants.map((v,i)=>({filename:String(v.filename||('homestro-scene-'+(i+1)+'.png')).replace(/[^a-zA-Z0-9._-]/g,'-'),mimeType:'image/png',httpMethod:'POST',resource:'IMAGE'}))});
+ const errors=staged.stagedUploadsCreate?.userErrors||[];
+ if(errors.length)throw new Error('SHOPIFY_CAROUSEL_STAGING_FAILED');
+ const targets=staged.stagedUploadsCreate?.stagedTargets||[];
+ if(targets.length!==6||targets.some(t=>!t.url||!t.resourceUrl))throw new Error('SHOPIFY_CAROUSEL_STAGED_TARGETS_INCOMPLETE');
+ for(let i=0;i<6;i++){
+  const target=targets[i],variant=variants[i],form=new FormData();
+  for(const p of target.parameters||[])form.append(p.name,p.value);
+  form.append('file',new Blob([variant.buffer],{type:'image/png'}),String(variant.filename||('homestro-scene-'+(i+1)+'.png')));
+  const response=await fetch(target.url,{method:'POST',body:form});
+  if(!response.ok)throw new Error('SHOPIFY_CAROUSEL_UPLOAD_HTTP_'+(i+1)+'_'+response.status);
+ }
+ const created=await shopifyGraphQL('mutation($productId:ID!,$media:[CreateMediaInput!]!){productCreateMedia(productId:$productId,media:$media){media{... on MediaImage{id image{url}} mediaContentType status} mediaUserErrors{field message}}}',{productId:product.id,media:targets.map((target,i)=>({mediaContentType:'IMAGE',originalSource:target.resourceUrl,alt:'Homestro Kampagne '+(i+1)+'/6 – '+String(current.title||'Produkt').slice(0,90)}))});
+ if((created.productCreateMedia?.mediaUserErrors||[]).length)throw new Error('SHOPIFY_CAROUSEL_MEDIA_CREATE_FAILED');
+ const media=created.productCreateMedia?.media||[];
+ if(media.length!==6||media.some(m=>!m.id))throw new Error('SHOPIFY_CAROUSEL_MEDIA_INCOMPLETE');
+ const moves=media.map((m,i)=>({id:m.id,newPosition:String(i)}));
+ const reordered=await shopifyGraphQL('mutation($id:ID!,$moves:[MoveInput!]!){productReorderMedia(id:$id,moves:$moves){job{id} userErrors{field message}}}',{id:product.id,moves});
+ if((reordered.productReorderMedia?.userErrors||[]).length)throw new Error('SHOPIFY_CAROUSEL_REORDER_FAILED');
+ const jobId=reordered.productReorderMedia?.job?.id;
+ if(jobId){
+  let done=false;
+  for(let i=0;i<30;i++){const state=await shopifyGraphQL('query($id:ID!){node(id:$id){... on Job{done}}}',{id:jobId});if(state.node?.done===true){done=true;break;}await new Promise(resolve=>setTimeout(resolve,1000));}
+  if(!done)throw new Error('SHOPIFY_CAROUSEL_REORDER_TIMEOUT');
+ }
+ const verify=await shopifyGraphQL('query($id:ID!){product(id:$id){media(first:10){nodes{id ... on MediaImage{image{url}}}}}}',{id:product.id});
+ const ordered=verify.product?.media?.nodes||[];
+ if(media.some((m,i)=>ordered[i]?.id!==m.id))throw new Error('SHOPIFY_CAROUSEL_ORDER_VERIFICATION_FAILED');
+ return {productId:product.id,mediaIds:media.map(m=>m.id),urls:media.map(m=>m.image?.url||null),ordered:true};
+}
 void Promise.resolve(registerTelegramBot(app,{
  env:process.env,
  getStatus:async()=>{
@@ -1905,6 +1941,8 @@ void Promise.resolve(registerTelegramBot(app,{
   };
  },
   generateBanner:({product})=>generateBanner({product,env:process.env,assetDir:bannerAssetDir}),
+  createBannerVideo:({variants})=>require('./banner-video').createBannerVideo({variants}),
+  uploadBannerCarousel:({product,variants})=>uploadBannerCarouselToShopify({product,variants}),
   bannerEstimateUSD:ESTIMATED_COST_USD_TOTAL,
   uploadSelectedBanner:({product,buffer,filename})=>uploadSelectedBannerToShopify({product,buffer,filename}),
   publishBanner:({assetUrl,caption})=>publishOrganicImageDraft({assetUrl,caption},{env:process.env,getCredentials:()=>metaAccess.getCredentials(),onCredentialError:metaAccess.onCredentialError}),
@@ -1914,7 +1952,7 @@ void Promise.resolve(registerTelegramBot(app,{
   const tail=raw.includes(marker)?raw.split(marker)[1]:'';
   const handle=tail.split('?')[0].split('#')[0].split('/')[0];
   const search=handle?'handle:'+handle:'title:'+raw.replaceAll('"',' ').replaceAll('\\',' ').trim();
-  const data=await shopifyGraphQL('query TelegramProductSearch($query:String!){products(first:10,query:$query){nodes{id title handle status tags onlineStoreUrl featuredImage{url altText} variants(first:30){nodes{price inventoryQuantity}}}}}',{query:search});
+  const data=await shopifyGraphQL('query TelegramProductSearch($query:String!){products(first:10,query:$query){nodes{id title description handle status tags onlineStoreUrl featuredImage{url altText} variants(first:30){nodes{price inventoryQuantity}}}}}',{query:search});
   const products=data?.products?.nodes||[];
   return products.find(p=>p.status==='ACTIVE'&&!(p.tags||[]).some(t=>['homestro-ai-rejected','homestro-qa-rejected'].includes(String(t).trim().toLowerCase()))&&p.onlineStoreUrl&&
     (p.variants?.nodes||[]).some(v=>Number(v.inventoryQuantity)>0))||null;
