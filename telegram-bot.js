@@ -238,7 +238,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,generate
         const id=require('node:crypto').randomUUID().replace(/-/g,'').slice(0,12);
         pendingBanners.set(id,{product,createdAt:Date.now(),confirmed:false,generationAttempted:false});
         const estimate=Number(bannerEstimateUSD);
-        await send(chatId,'FOTOREALISTISCHE KI-BANNER – KOSTENPRÜFUNG\nProdukt: '+product.title+'\nShoppreis: ab '+Number(product.variants.nodes.find(v=>Number(v.price)>0)?.price||0).toLocaleString('de-DE',{style:'currency',currency:'EUR'})+'\nShopify-Hauptfoto: verifiziert\nModell: gpt-image-2.5-sunburst · medium · 1024×1024\n\nGeschätzte API-kosten für 3 Varianten: ca. 
+        await send(chatId,'FOTOREALISTISCHE KI-BANNER – KOSTENPRÜFUNG\nProdukt: '+product.title+'\nShoppreis: ab '+Number(product.variants.nodes.find(v=>Number(v.price)>0)?.price||0).toLocaleString('de-DE',{style:'currency',currency:'EUR'})+'\nShopify-Hauptfoto: verifiziert\nModell: gpt-image-2.5-sunburst · medium · 1024×1024\n\nGeschätzte API-Kosten für 3 Varianten: ca. $'+(Number.isFinite(estimate)?estimate.toFixed(2):'0.07')+' (ca. 0,07 USD; tatsächliche Abrechnung ist tokenabhängig und kann abweichen).\n\nEs wird nichts generiert, bevor du /banner_confirm '+id+' sendest. Das ist die kostenpflichtige Freigabe. Danach erhältst du Edel, Stimmung und Plakativ. Shopify bleibt unverändert, bis du eine Variante auswählst.');
         return;
       }
       if(command==='/banner_confirm') {
