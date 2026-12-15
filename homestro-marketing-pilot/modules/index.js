@@ -503,9 +503,33 @@ export async function attachMarketing(app,{pool,graphql,localizer,prepareInputs,
       } catch(e) { log('SYNC_ONCE_FAILED',{reason:codeOf(e)}); }
     }
     if(cfg.workerEnabled){syncTimer=setInterval(()=>void sync(),15*60000);syncTimer.unref();if(!cfg.autonomyEnabled)void sync();}
-    if(catalogBrain?.enabled){
-      const runBrain=()=>catalogBrain.tick().catch(e=>log('CATALOG_BRAIN_FAILED',{reason:codeOf(e)}));
-      brainTimer=setInterval(()=>void runBrain(),5*60000);brainTimer.unref();void runBrain();
+    log('CATALOG_BRAIN_STARTUP_CHECK',{
+      workerEnabled:cfg.workerEnabled===true,catalogReadEnabled:cfg.catalogReadEnabled===true,
+      autonomyEnabled:cfg.autonomyEnabled===true,catalogBrainConstructed:Boolean(catalogBrain),
+      catalogBrainEnabled:catalogBrain?.enabled===true,adSpendEUR:0
+    });
+    if(catalogBrain && cfg.workerEnabled===true){
+      const runBrain=async(trigger='interval')=>{
+        log('CATALOG_BRAIN_TICK_STARTED',{trigger,workerEnabled:cfg.workerEnabled===true,adSpendEUR:0});
+        try{
+          const result=await catalogBrain.tick();
+          log('CATALOG_BRAIN_TICK_RESULT',{trigger,status:result?.status||'unknown',
+            processed:Number(result?.processed||0),consumerPreparation:result?.consumerPreparation||null,
+            autoApprovalEnabled:result?.publicationAutoApprovalEnabled===true,adSpendEUR:0});
+          return result;
+        }catch(e){
+          log('CATALOG_BRAIN_FAILED',{trigger,reason:codeOf(e),adSpendEUR:0});
+          return {status:'failed',reason:codeOf(e)};
+        }
+      };
+      brainTimer=setInterval(()=>void runBrain('interval'),5*60000);brainTimer.unref();
+      await runBrain('startup');
+    }else{
+      log('CATALOG_BRAIN_NOT_SCHEDULED',{
+        reason:!catalogBrain?'CONSTRUCTOR_UNAVAILABLE':'WORKER_DISABLED',
+        workerEnabled:cfg.workerEnabled===true,catalogReadEnabled:cfg.catalogReadEnabled===true,
+        catalogBrainEnabled:catalogBrain?.enabled===true,adSpendEUR:0
+      });
     }
     log('INITIALIZED',{publishingEnabled:cfg.publishingEnabled,feedEnabled:cfg.feedEnabled,adSpendEUR:0});
     return {enabled:true,processProduct,sync,store,worker,social,operations,feedXML:freshFeedXML,
