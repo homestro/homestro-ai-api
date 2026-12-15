@@ -38,7 +38,7 @@ test('autoSelectTopPrepared selects only prepared, eligible, current German phot
   const store={pool:{query:async(sql,args=[])=>{
     calls.push({sql,args});
     if(sql.includes('FROM marketing_catalog_brain b'))return {rows:[{id:productId,priority:100,decision:{eligible:true,revision},document:{
-      id:productId,revision,status:'ACTIVE',localized:{language:'de',title:'Produkt 101',hook:'Ein klarer deutscher Einstieg'},
+      id:productId,revision,status:'ACTIVE',variants:[{available:true,price:59}],localized:{language:'de',title:'Produkt 101',hook:'Ein klarer deutscher Einstieg'},
       media:[{mediaContentType:'IMAGE',status:'READY',image:{url:image}}]}}]};
     if(sql.includes('FROM marketing_posts'))return {rows:[{id:'post-101',channel:'facebook',payload}]};
     throw new Error('unexpected query');
@@ -47,12 +47,53 @@ test('autoSelectTopPrepared selects only prepared, eligible, current German phot
   const selected=await autoSelectTopPrepared(store,cfg,10);
   assert.deepEqual(selected,[productId]);assert.deepEqual(cfg.organicPublishProductIds,[productId]);
   assert.equal(calls.length,2);
-  assert.deepEqual(calls[0].args,[10,['gid://shopify/Product/16025694503294']]);
+  assert.deepEqual(calls[0].args,[200,['gid://shopify/Product/16025694503294']]);
   assert.ok(cfg.excludedProductIds.includes('gid://shopify/Product/16025694503294'));
   assert.match(calls[0].sql,/p\.id=ANY\(\$2::text\[\]\)/);
   assert.match(calls[0].sql,/b\.state='prepared'/);
   assert.match(calls[0].sql,/b\.decision->>'eligible'='true'/);
 });
+
+test('autoSelectTopPrepared excludes pet-care and low-price items and prioritizes a higher-value workshop product',async()=>{
+  const publicOrigin='https://pilot.example';
+  const products=[
+    {id:'gid://shopify/Product/201',priority:900,document:{
+      id:'gid://shopify/Product/201',revision:'pet',status:'ACTIVE',
+      title:'Ohrreinigungstücher für Hunde und Katzen',handle:'ohrreinigungstuecher-fuer-hunde',
+      variants:[{available:true,price:49}],localized:{language:'de',title:'Ohrreinigungstücher für Hunde',hook:'Sanfte Ohrpflege'},
+      media:[{mediaContentType:'IMAGE',status:'READY',image:{url:'https://cdn.shopify.com/pet.jpg'}}]}},
+    {id:'gid://shopify/Product/202',priority:800,document:{
+      id:'gid://shopify/Product/202',revision:'cheap',status:'ACTIVE',
+      title:'Werkstatt Werkzeug Set',handle:'werkstatt-werkzeug-set',variants:[{available:true,price:19.99}],
+      localized:{language:'de',title:'Werkstatt Werkzeug Set',hook:'Ordnung in der Werkstatt'},
+      media:[{mediaContentType:'IMAGE',status:'READY',image:{url:'https://cdn.shopify.com/cheap.jpg'}}]}},
+    {id:'gid://shopify/Product/203',priority:1,document:{
+      id:'gid://shopify/Product/203',revision:'garage',status:'ACTIVE',
+      title:'Werkstatt Organizer',handle:'werkstatt-organizer',productType:'Werkzeug',landedCost:45,
+      variants:[{available:true,price:89.99}],
+      localized:{language:'de',title:'Werkstatt Organizer',hook:'Mehr Ordnung in der Werkstatt'},
+      media:[{mediaContentType:'IMAGE',status:'READY',image:{url:'https://cdn.shopify.com/garage.jpg'}}]}}
+  ];
+  const calls=[];
+  const store={pool:{query:async(sql,args=[])=>{
+    calls.push({sql,args});
+    if(sql.includes('FROM marketing_catalog_brain b'))return {rows:products.map(p=>({
+      id:p.id,priority:p.priority,decision:{eligible:true,revision:p.document.revision},document:p.document
+    }))};
+    if(sql.includes('FROM marketing_posts')){
+      const p=products.find(x=>x.id===args[0]),doc=p.document,url=doc.media[0].image.url;
+      const payload={productRevision:doc.revision,format:'image',caption:'Ein klarer Einstieg. '+doc.localized.hook,
+        imageURLs:[publicOrigin+'/marketing-assets/'+carouselAssetKey(url)+'.jpg'],importedMedia:false,videoURL:''};
+      return {rows:[{id:'post-'+args[0],channel:'facebook',payload}]};
+    }
+    throw new Error('unexpected query');
+  }}};
+  const cfg={autonomyEnabled:true,organicPublishProductIds:[],publicOrigin};
+  const selected=await autoSelectTopPrepared(store,cfg,10);
+  assert.deepEqual(selected,['gid://shopify/Product/203']);
+  assert.equal(calls.filter(c=>c.sql.includes('FROM marketing_posts')).length,1);
+});
+
 test('autoSelectTopPrepared never replaces a non-empty explicit allowlist or runs when policy is disabled',async()=>{
   let calls=0;const store={pool:{query:async()=>{calls++;return {rows:[]};}}};
   const explicit={autonomyEnabled:true,organicPublishProductIds:['explicit']};
