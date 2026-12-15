@@ -36,7 +36,7 @@ const {syncMetaCatalog}=require('./meta-catalog-sync');
 const {registerShopOptimizer}=require('./shop-optimizer');
 const {registerShopifyCustomerChat}=require('./shopify-customer-chat');
 const {registerTelegramBot}=require('./telegram-bot');
-const {generateBanner}=require('./banner-generator');
+const {generateBanner,ESTIMATED_COST_USD_TOTAL}=require('./banner-generator');
 const {publishOrganicImageDraft}=require('./meta-organic');
 const cors=require('cors');
 const crypto=require('crypto');
@@ -1905,6 +1905,7 @@ void Promise.resolve(registerTelegramBot(app,{
   };
  },
   generateBanner:({product})=>generateBanner({product,env:process.env,assetDir:bannerAssetDir}),
+  bannerEstimateUSD:ESTIMATED_COST_USD_TOTAL,
   uploadSelectedBanner:({product,buffer,filename})=>uploadSelectedBannerToShopify({product,buffer,filename}),
   publishBanner:({assetUrl,caption})=>publishOrganicImageDraft({assetUrl,caption},{env:process.env,getCredentials:()=>metaAccess.getCredentials(),onCredentialError:metaAccess.onCredentialError}),
  findProduct:async(term)=>{
