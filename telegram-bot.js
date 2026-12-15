@@ -165,7 +165,6 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,searchPr
     }
   };
   const isCzech=message=>/[ěščřžýáíéůúďťň]/i.test(message)||/\b(?:udělej|prosím|chci|vytvoř|plakát|reklamu|fotky|produkt|můžeš|jak|co|potřebuji)\b/i.test(message);
-  const languageLabel=lang=>lang==='cs'?'česky':'auf Deutsch';
   const startBannerPreview=async(chatId,term,knownProduct=null,lang='cs')=>{
     if(typeof generateBanner!=='function'){await send(chatId,lang==='cs'?'Generování plakátů není v tomto nasazení dostupné.':'Die Banner-Erstellung ist in diesem Deployment nicht verfügbar.');return false;}
     const product=knownProduct||await findProduct?.(term);
@@ -266,7 +265,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,searchPr
       const command=text.split(/\s+/)[0].split('@')[0].toLowerCase();
       const splitAt=text.indexOf(' '),argument=splitAt<0?'':text.slice(splitAt+1).trim();
       if(['/start','/help'].includes(command)) {
-        await send(chatId,'Homestro Marketing-Assistent\\nNapiš jednoduše název produktu nebo požadavek česky či německy – například „Erazer XP6“ nebo „udělej marketing na Erazer XP6“. Najdu produkt, připravím německé texty pro Facebook a Instagram a nabídnu tlačítko pro tři AI plakáty. Placená generace se spustí až po kliknutí.\\n/report – stav pilota\\n/inzerat – Kleinanzeigen návrhy pro MS Handwerk');
+        await send(chatId,'Homestro Marketing-Assistent\nNapiš jednoduše název produktu nebo požadavek česky či německy – například „Erazer XP6“ nebo „udělej marketing na Erazer XP6“. Najdu produkt, připravím německé texty pro Facebook a Instagram a nabídnu tlačítko pro tři AI plakáty. Placená generace se spustí až po kliknutí.\n/report – stav pilota\n/inzerat – Kleinanzeigen návrhy pro MS Handwerk');
         return;
       }
       if(command==='/inzerat') {
