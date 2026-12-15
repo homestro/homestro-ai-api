@@ -17,11 +17,13 @@ function registerMarketingPilot(app,{graphql,apiKey,env=process.env,getCredentia
   let instance=null,state={enabled:false,reason:'initializing'};
   app.get('/api/marketing/v2/runtime',apiKey,(_req,res)=>res.json({...state,adSpendEUR:0}));
   const ready=(async()=>{
+    console.log('[organic-pilot-v2] '+JSON.stringify({event:'STARTUP',databaseConfigured:Boolean(env.DATABASE_URL),workerEnabled:String(env.PILOT_WORKER_ENABLED||'').trim().toLowerCase()==='true',autonomyPolicy:env.PILOT_AUTONOMY_POLICY||null,adSpendEUR:0}));
     if(!env.DATABASE_URL){state={enabled:false,reason:'DATABASE_URL_MISSING'};console.log('[organic-pilot-v2] '+JSON.stringify(state));return null;}
     try {
-      const importTracked=async specifier=>{try{return await import(specifier);}catch(error){error.pilotModule=specifier;throw error;}};
+      const importTracked=async specifier=>{console.log('[organic-pilot-v2] '+JSON.stringify({event:'MODULE_IMPORT_STARTED',module:specifier,adSpendEUR:0}));try{return await import(specifier);}catch(error){error.pilotModule=specifier;throw error;}};
       const [{default:pg},{attachMarketing},{config},{prepareExistingInputs},{createSourceLocalizer}]=await Promise.all([
         importTracked('pg'),importTracked('./modules/index.js'),importTracked('./modules/core.js'),importTracked('./modules/bridge.js'),importTracked('./modules/source-localizer.js')]);
+      console.log('[organic-pilot-v2] '+JSON.stringify({event:'MODULE_IMPORTS_READY',catalogBrainModule:'./modules/index.js',adSpendEUR:0}));
       const pool=new pg.Pool({connectionString:env.DATABASE_URL,max:5,connectionTimeoutMillis:10000,query_timeout:15000});
       pool.on('error',()=>console.warn('[organic-pilot-v2] DATABASE_CONNECTION_ERROR'));
       const cfg=config({...env,PILOT_ADMIN_KEY:env.PILOT_ADMIN_KEY||env.HOMESTRO_API_KEY});
@@ -37,7 +39,7 @@ function registerMarketingPilot(app,{graphql,apiKey,env=process.env,getCredentia
         localizer:createSourceLocalizer({apiKey:env.OPENAI_API_KEY,model:env.OPENAI_MODEL}),
         prepareInputs:prepareExistingInputs,apiKeyMiddleware:apiKey});
       state={enabled:instance.enabled,workerEnabled:cfg.workerEnabled,publishingEnabled:cfg.publishingEnabled,syncOnce:cfg.syncOnce};
-      console.log('[organic-pilot-v2] '+JSON.stringify(state));
+      console.log('[organic-pilot-v2] '+JSON.stringify({event:'ATTACH_MARKETING_COMPLETE',...state,adSpendEUR:0}));
       process.once('SIGTERM',()=>{instance?.stop();void pool.end().catch(()=>{});});
       if(!instance.enabled)await pool.end();
       if(instance.enabled && env.PILOT_TEST_ONCE_JSON) {
