@@ -1,0 +1,24 @@
+name: Node syntax regression
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  node-syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Check all JavaScript files changed by PR #171
+        run: |
+          node --check server.js
+          node --check telegram-bot.js
+          node --check test/banner-generator.test.js
+          node --check test/telegram-natural-banner.test.js
