@@ -33,7 +33,7 @@ async function deliverReadyToPost(result) {
   const videoFile = String(result.videoFile || '');
   if (!videoFile || !fs.existsSync(videoFile)) return {readyToPost: false, skipped: 'VIDEO_ASSET_MISSING'};
   const imageFile = path.join(DATA_DIR, `ms-handwerk-${result.bundle.date}-telegram-preview.jpg`);
-  const ffmpeg = spawn('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-ss', '1', '-i', videoFile, '-frames:v', '1', '-q:v', '3', imageFile], {stdio: 'ignore'});
+  const ffmpeg = spawn('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-ss', '3', '-i', videoFile, '-frames:v', '1', '-q:v', '3', imageFile], {stdio: 'ignore'});
   const renderCode = await new Promise(resolve => {
     ffmpeg.once('error', () => resolve(-1));
     ffmpeg.once('close', resolve);
