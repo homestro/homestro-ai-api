@@ -242,7 +242,10 @@ export class MediaRenderer {
         log('OPTIONAL_VIDEO_UNAVAILABLE',{productId:product.id,reason:code});
       }
     }
-    if(selected.images.length>=2) return this.renderImageReel(product,selected);
+    // Photo-only products stay photo-only: two or more verified images
+    // produce a carousel. Reels are reserved for an existing Shopify video
+    // or the explicitly enabled AI-video path above.
+    if(selected.images.length>=2) return this.carousel(selected.images);
     if(selected.images.length===1) return this.carousel(selected.images,1);
     return {format:'skipped',videoURL:null,imageURLs:[],reason:'NO_VERIFIED_IMAGE_FALLBACK'};
   }
