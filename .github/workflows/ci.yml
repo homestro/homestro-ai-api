@@ -18,3 +18,12 @@ jobs:
           python-version: "3.12"
       - name: Check Python syntax
         run: python -m compileall -q agents homestro-marketing-pilot/adtech_pilot
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Check JavaScript syntax for PR #171 files
+        run: |
+          node --check server.js
+          node --check telegram-bot.js
+          node --check test/banner-generator.test.js
+          node --check test/telegram-natural-banner.test.js
