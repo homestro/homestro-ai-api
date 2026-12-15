@@ -186,7 +186,7 @@ class PilotDaemon:
                         "retry_seconds": round(delay),
                         "attempt": self._failures[name],
                     }
-                    logger.error(
+                    logger.exception(
                         "pilot_job_failed job=%s error_type=%s retry_seconds=%.0f",
                         name,
                         type(exc).__name__,
