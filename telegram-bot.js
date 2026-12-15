@@ -186,8 +186,9 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,searchPr
     const lead=lang==='cs'?'Produkt nalezen a ověřen v Shopify.':'Produkt in Shopify gefunden und geprüft.';
     const approval=lang==='cs'?'Po kliknutí se spustí placená AI generace všech tří plakátů. Shopify se změní až po tvém následném výběru plakátu.':'Mit dem Klick startest du die kostenpflichtige KI-Erstellung aller drei Plakate. Shopify wird erst nach deiner anschließenden Auswahl geändert.';
     const button=lang==='cs'?'🎨 Vygenerovat 3 profi plakáty (cca 0,07 $)':'🎨 3 Profi-Plakate generieren (ca. 0,07 $)';
-    const productInfo=lang==='cs'?'Produkt: '+product.title+'\\nCena: '+price+'\\nShopify: ACTIVE · hlavní fotka ověřena · skladem':'Produkt: '+product.title+'\\nPreis: '+price+'\\nShopify: ACTIVE · Hauptbild geprüft · auf Lager';
-    const costLine=lang==='cs'?'Odhad AI nákladů za 3 fotorealistické plakáty: cca 
+    const productInfo=lang==='cs'?'Produkt: '+product.title+'\nCena: '+price+'\nShopify: ACTIVE · hlavní fotka ověřena · skladem':'Produkt: '+product.title+'\nPreis: '+price+'\nShopify: ACTIVE · Hauptbild geprüft · auf Lager';
+    const costLine=lang==='cs'?'Odhad AI nákladů za 3 fotorealistické plakáty: cca $':'Geschätzte KI-Kosten für 3 fotorealistische Plakate: ca. $';
+    await send(chatId,lead+'\n\n'+productInfo+'\n\n'+adDraft(product)+'\n\n'+costLine+cost+'.\n'+approval,{inline_keyboard:[[{text:button,callback_data:'banner_generate:'+id}]]});
     return true;
   };
   const generateApprovedBanner=async(chatId,id,item)=>{
