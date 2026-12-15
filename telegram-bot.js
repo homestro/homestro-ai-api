@@ -266,7 +266,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,searchPr
       const command=text.split(/\s+/)[0].split('@')[0].toLowerCase();
       const splitAt=text.indexOf(' '),argument=splitAt<0?'':text.slice(splitAt+1).trim();
       if(['/start','/help'].includes(command)) {
-        await send(chatId,'Homestro Marketing-Assistent\\nSchreib einfach název produktu nebo požadavek česky či německy – například „Erazer XP6“ nebo „udělej marketing na Erazer XP6“. Najdu produkt, připravím německé texty pro Facebook a Instagram a nabídnu tlačítko pro tři AI plakáty. Placená generace se spustí až po kliknutí.\\n/report – stav pilota\\n/inzerat – Kleinanzeigen návrhy pro MS Handwerk');
+        await send(chatId,'Homestro Marketing-Assistent\\nNapiš jednoduše název produktu nebo požadavek česky či německy – například „Erazer XP6“ nebo „udělej marketing na Erazer XP6“. Najdu produkt, připravím německé texty pro Facebook a Instagram a nabídnu tlačítko pro tři AI plakáty. Placená generace se spustí až po kliknutí.\\n/report – stav pilota\\n/inzerat – Kleinanzeigen návrhy pro MS Handwerk');
         return;
       }
       if(command==='/inzerat') {
@@ -293,7 +293,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,searchPr
       if(!command.startsWith('/')) {
         const lang=isCzech(text)?'cs':(/[äöüß]/i.test(text)||/\b(?:mach|bitte|erstelle|werbung|marketing|produkt|für|fuer)\b/i.test(text)?'de':'cs');
         const marketingIntent=/\b(?:marketing|werbung|werbeanzeige|werbefoto|reklam(?:a|u|ni|ní)|plak(?:at|át)|poster|banner|foto|fotky|bilder?|obrazek|obrázek|facebook|instagram|reklamu)\b/i.test(text);
-        const shortProductQuery=text.length<=90&&!/[?!.]{1,}/.test(text);
+        const shortProductQuery=text.length<=90&&!/[?!.]{1,}/.test(text)&&!/\\b(?:ahoj|čau|cau|dobrý den|dobry den|děkuji|dekuji|díky|diky|prosím|prosim|hello|hi|hallo|guten morgen|guten tag|danke|wie geht|co je|jak se)\\b/i.test(text);
         if(marketingIntent||shortProductQuery) {
           let productQuery=text;
           if(marketingIntent) {
@@ -317,7 +317,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,searchPr
               if(!product) {
                 const suggestions=candidates.filter(p=>p.status==='ACTIVE'&&!(p.tags||[]).some(t=>['homestro-ai-rejected','homestro-qa-rejected'].includes(String(t).toLowerCase()))&&p.featuredImage?.url&&(p.variants?.nodes||[]).some(v=>Number(v.inventoryQuantity)>0))
                   .slice(0,5).map((p,i)=>(i+1)+'. '+p.title).join('\n');
-                const rejected=ranked.find(x=>(x.product.tags||[]).some(t=>['homestro-ai-rejected','homestro-qa-rejected'].includes(String(t).toLowerCase())));
+                const rejected=ranked.find(x=>x.score>=0.6&&(x.product.tags||[]).some(t=>['homestro-ai-rejected','homestro-qa-rejected'].includes(String(t).toLowerCase())));
                 if(rejected) {
                   const tag=rejected.product.tags.find(t=>['homestro-ai-rejected','homestro-qa-rejected'].includes(String(t).toLowerCase()));
                   await send(chatId,lang==='cs'?'Produkt „'+rejected.product.title+'“ je blokovaný štítkem '+tag+'. Reklamu nevytvořím.'+(suggestions?'\n\nPět aktivních alternativ:\n'+suggestions:''):'Produkt „'+rejected.product.title+'“ ist durch das Tag '+tag+' gesperrt.'+(suggestions?'\n\nFünf aktive Alternativen:\n'+suggestions:''));
@@ -325,7 +325,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,searchPr
                 }
                 const prefix=lang==='cs'?'Produkt „'+productQuery+'“ jsem v Shopify nenašel.':'Ich habe „'+productQuery+'“ in Shopify nicht gefunden.';
                 await send(chatId,prefix+(suggestions?'\n\nPět nejbližších aktivních produktů připravených k propagaci:\n'+suggestions:'\n\nV Shopify se nepodařilo najít vhodný aktivní produkt.'));
-                if(marketingIntent)return;
+                if(marketingIntent||shortProductQuery)return;
               }
             }
             if(product){await startBannerPreview(chatId,productQuery,product,lang);return;}
