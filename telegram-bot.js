@@ -161,9 +161,9 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,generate
       return false;
     }
   };
-  const startBannerPreview=async(chatId,term)=>{
+  const startBannerPreview=async(chatId,term,knownProduct=null)=>{
     if(typeof generateBanner!=='function'){await send(chatId,'Banner-Generator ist in diesem Deployment nicht verfügbar.');return false;}
-    const product=await findProduct?.(term);
+    const product=knownProduct||await findProduct?.(term);
     if(!product){await send(chatId,'Kein passendes aktives Shopify-Produkt mit verfügbarem Bestand und Hauptbild gefunden. Produkte mit homestro-ai-rejected oder homestro-qa-rejected bleiben gesperrt.');return false;}
     const tags=(product.tags||[]).map(t=>String(t).trim().toLowerCase());
     if(tags.includes('homestro-ai-rejected')||tags.includes('homestro-qa-rejected')){await send(chatId,'BLOCKIERT: Dieses Produkt trägt homestro-ai-rejected und darf nicht beworben werden.');return false;}
@@ -277,7 +277,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,generate
           let matchedProduct=null;
           try { matchedProduct=await findProduct?.(productQuery); }
           catch(error) { console.warn('[telegram] NATURAL_PRODUCT_LOOKUP_FAILED '+String(error?.message||'LOOKUP_FAILED')); }
-          if(matchedProduct) { await startBannerPreview(chatId,productQuery); return; }
+          if(matchedProduct) { await startBannerPreview(chatId,productQuery,matchedProduct); return; }
           if(bannerIntent) { await send(chatId,'Nenašel jsem odpovídající aktivní produkt v Shopify: „'+productQuery.slice(0,180)+'“. Zkontroluj název produktu. Generování se nespustilo.'); return; }
         }
       }
