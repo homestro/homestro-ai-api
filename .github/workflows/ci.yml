@@ -27,3 +27,26 @@ jobs:
           node --check telegram-bot.js
           node --check test/banner-generator.test.js
           node --check test/telegram-natural-banner.test.js
+      - name: Install runtime dependencies without postinstall side effects
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Smoke-test server startup and health endpoint
+        shell: bash
+        run: |
+          PORT=3210 HOMESTRO_IMAGE_QA_ENABLED=false node ./server.js > /tmp/homestro-server.log 2>&1 &
+          SERVER_PID=$!
+          trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:3210/health; then
+              echo
+              echo "Server startup and /health passed."
+              exit 0
+            fi
+            if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+              cat /tmp/homestro-server.log
+              exit 1
+            fi
+            sleep 1
+          done
+          cat /tmp/homestro-server.log
+          echo "Server did not become healthy within 30 seconds."
+          exit 1
