@@ -46,7 +46,7 @@ async function deliverReadyToPost(result) {
     '',
     'Stav: připraveno ke kontrole a ruční publikaci.',
     'Nic nebylo automaticky zveřejněno. Placená reklama: 0 €.'
-  ].join('\\n').slice(0, 1024);
+  ].join('\n').slice(0, 1024);
   const form = new FormData();
   form.append('chat_id', chatId);
   form.append('photo', new Blob([fs.readFileSync(imageFile)], {type: 'image/jpeg'}), path.basename(imageFile));
