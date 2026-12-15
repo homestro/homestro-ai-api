@@ -363,7 +363,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,generate
 function buildKleinanzeigenDrafts(cycle){return kleinanzeigenDrafts(cycle).join('\n\n');}
 
 module.exports={registerTelegramBot,buildKleinanzeigenDrafts,kleinanzeigenDrafts};
-+(Number.isFinite(estimate)?estimate.toFixed(2):'0.07')+' (ca. 0,07 USD; tatsächná Abrechnung ist tokenabhängig und kann abweichen).\n\nEs wird nichts generiert, bevor du /banner_confirm '+id+' sendest. Das ist die kostenpflichtige Freigabe. Danach erhältst du Edel, Stimmung und Plakativ. Shopify bleibt unverändert, bis du eine Variante auswählst.');
++(Number.isFinite(estimate)?estimate.toFixed(2):'0.07')+' (ca. 0,07 USD; tatsächliche Abrechnung ist tokenabhängig und kann abweichen).\n\nEs wird nichts generiert, bevor du /banner_confirm '+id+' sendest. Das ist die kostenpflichtige Freigabe. Danach erhältst du Edel, Stimmung und Plakativ. Shopify bleibt unverändert, bis du eine Variante auswählst.');
         return;
       }
       if(command==='/banner_confirm') {
