@@ -97,7 +97,8 @@ class DaemonTests(unittest.TestCase):
             self.assertEqual(heartbeat["optimizer"]["budget_limit_eur"], 0.0)
             self.assertEqual(len(heartbeat["jobs"]), 7)
             self.assertEqual(heartbeat["jobs"]["agent_chain"]["status"], "ok")
-            self.assertEqual(daemon.jobs["agent_chain"][0], 3600)
+            self.assertEqual(daemon.jobs["creative_candidates"][0], 3600)
+            self.assertEqual(daemon.jobs["agent_chain"][0], 4 * 3600)
 
         asyncio.run(run())
 
