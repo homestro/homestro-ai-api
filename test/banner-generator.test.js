@@ -8,12 +8,11 @@ test('AI banner generation uses supported current image edit model and bounded s
  assert.equal(MODEL,'gpt-image-2.5-sunburst');assert.equal(QUALITY,'medium');assert.equal(SIZE,'1024x1024');assert.ok(ESTIMATED_COST_USD_TOTAL>=0.13&&ESTIMATED_COST_USD_TOTAL<0.15);
 });
 test('price is based on the in-stock Shopify variant',()=>assert.equal(priceFor(product),'39,90'));
-test('three prompts request distinct realistic scenes and preserve the Shopify product',()=>{
- const prompts=[1,2,3].map(n=>promptFor(product,n));
- assert.match(prompts[0],/goldenen Bokeh/);assert.match(prompts[0],/Geschenkbox/);assert.match(prompts[0],/ab 39,90 €/);assert.match(prompts[0],/homestro\.de/);
- assert.match(prompts[1],/Lifestyle-Werbefoto/);assert.match(prompts[1],/Unterstreichung/);
- assert.match(prompts[2],/Homestro-Rot/);assert.match(prompts[2],/Jetzt entdecken/);
- for(const prompt of prompts){assert.match(prompt,/pixelgetreu/);assert.match(prompt,/Premium LED Werkstattlampe/);}
+test('six prompts form a coherent realistic advertising story and preserve the Shopify product',()=>{
+ const prompts=[1,2,3,4,5,6].map(n=>promptFor(product,n));
+ assert.match(prompts[0],/HOOK/);assert.match(prompts[0],/ab 39,90 €/);assert.match(prompts[0],/homestro\.de/);
+ assert.match(prompts[1],/LIFESTYLE/);assert.match(prompts[2],/DETAIL/);assert.match(prompts[3],/BENEFIT/);assert.match(prompts[4],/STIMMUNG/);assert.match(prompts[5],/CALL TO ACTION/);assert.match(prompts[5],/Jetzt entdecken/);
+ for(const prompt of prompts){assert.match(prompt,/pixelgetreu/);assert.match(prompt,/Premium LED Werkstattlampe/);assert.match(prompt,/visuelle Identität/);}
 });
 test('rejected Shopify products are blocked before image processing',async()=>{
  await assert.rejects(()=>generateBanner({product:{...product,tags:['homestro-ai-rejected']}}),/BANNER_PRODUCT_REJECTED/);
