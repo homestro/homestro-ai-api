@@ -265,13 +265,13 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,generate
       }
       // Ordinary messages may be an exact Shopify product title or a natural-language banner request.
       if(!command.startsWith('/')) {
-        const bannerIntent=/\\b(?:plakat|poster|banner|werbung|werbeanzeige|werbefoto|reklama|reklamni|reklamní|foto|fotky|bilder?|obrazek|obrázek)\\b/i.test(text);
+        const bannerIntent=/\b(?:plak(?:at|át)|poster|banner|werbung|werbeanzeige|werbefoto|reklam(?:a|u|ni|ní)|foto|fotky|bilder?|obrazek|obrázek)\b/i.test(text);
         let productQuery=text;
         if(bannerIntent) {
-          const afterPreposition=text.match(/\\b(?:für|fuer|for|von|of|na|pro|o|sobre)\\s+(.+)$/i);
+          const afterPreposition=text.match(/\b(?:für|fuer|for|von|of|na|pro|o|sobre)\s+(.+)$/i);
           if(afterPreposition) productQuery=afterPreposition[1].trim();
           else productQuery=text.replace(/^.*?\\b(?:plakat|poster|banner|werbung|werbeanzeige|werbefoto|reklama|reklamni|reklamní|foto|fotky|bilder?|obrazek|obrázek)\\b/i,'').trim();
-          productQuery=productQuery.replace(/\\bprodukt(?:u|em)?\\b/gi,' ').replace(/^[\\s:,-]+|[\\s?!.,]+$/g,'').trim();
+          productQuery=productQuery.replace(/\bprodukt(?:u|em)?\b/gi,' ').replace(/^[\s:,-]+|[\s?!.,]+$/g,'').trim();
         }
         if(productQuery) {
           let matchedProduct=null;
