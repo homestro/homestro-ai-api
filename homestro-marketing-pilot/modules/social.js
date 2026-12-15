@@ -236,8 +236,11 @@ export class SocialCoordinator {
       const pending=(await client.query(`SELECT * FROM marketing_social_posts WHERE status IN
         ('remote_pending','recovery_required') AND remote ? 'providerPostId' ORDER BY updated_at LIMIT 20`)).rows;
       for(const job of pending){
-        try{await this.settle(job.id,await this.provider.reconcile(job.remote.providerPostId,job.channel));}
-        catch(e){log('SOCIAL_VERIFICATION_PENDING',{postId:job.id,reason:codeOf(e)});}
+        try{
+          const state=await this.provider.reconcile(job.remote.providerPostId,job.channel);
+          await this.settle(job.id,state);
+          if(state?.status==='published')await notifyTelegramPublication({channel:job.channel,title:job.payload?.title,permalink:state.permalink,postId:job.id});
+        }catch(e){log('SOCIAL_VERIFICATION_PENDING',{postId:job.id,reason:codeOf(e)});}
       }
       if(typeof this.provider.recoverMissing==='function'){
         const missing=(await client.query(`SELECT * FROM marketing_social_posts
