@@ -1285,7 +1285,11 @@ async function openAIAuthPreflight(){
  if(!key){console.error('OPENAI_KEY_PREFLIGHT_FAILED reason=missing');return false;}
  try{
   const response=await fetch('https://api.openai.com/v1/models',{method:'GET',headers:{Authorization:'Bearer '+key},signal:AbortSignal.timeout(15000)});
-  if(!response.ok){console.error('OPENAI_KEY_PREFLIGHT_FAILED status='+response.status);return false;}
+  if(!response.ok){
+   const raw=await response.text();let provider={};try{provider=JSON.parse(raw)?.error||{};}catch{}
+   console.error('OPENAI_KEY_PREFLIGHT_FAILED '+JSON.stringify({status:response.status,code:String(provider.code||'unknown').slice(0,100),type:String(provider.type||'unknown').slice(0,100),message:String(provider.message||'No provider error message').replace(/[\\r\\n]+/g,' ').slice(0,500)}));
+   return false;
+  }
   console.log('OPENAI_KEY_PREFLIGHT_OK');
   return true;
  }catch(e){console.error('OPENAI_KEY_PREFLIGHT_FAILED reason=network');return false;}
