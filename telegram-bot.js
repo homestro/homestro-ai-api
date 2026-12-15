@@ -130,7 +130,7 @@ function adDraft(product) {
     'Deutsche Werbetexte. Entwürfe – keine Anzeige und kein Budget wurde aktiviert.'
   ].join('\n');
 }
-function registerTelegramBot(app,{env=process.env,getStatus,findProduct,searchProducts,generateBanner,uploadSelectedBanner,bannerEstimateUSD=0.07}={}) {
+function registerTelegramBot(app,{env=process.env,getStatus,findProduct,searchProducts,generateBanner,createBannerVideo,uploadSelectedBanner,bannerEstimateUSD=0.07}={}) {
   const pendingBanners=new Map();
   const token=String(env.TELEGRAM_BOT_TOKEN||'').trim();
   const secret=String(env.TELEGRAM_WEBHOOK_SECRET||'').trim();
@@ -216,7 +216,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,searchPr
       item.generating=false;item.confirmed=true;item.variants=variants;
       for(let i=0;i<variants.length;i++){
         const variant=variants[i];
-        await sendPhoto(chatId,variant.buffer,'HOMESTRO · SZENE '+(i+1)+'/6 · '+['HOOK','LIFESTYLE','DETAIL','BENEFIT','STIMMUNG','CALL TO ACTION'][i]+'\\n'+item.product.title+'\\n'+(i===0?'ab '+result.price+' € | ':'')+'homestro.de',{inline_keyboard:[[{text:'Vybrat '+(i+1),callback_data:'banner_select:'+id+':'+i}]]});
+        await sendPhoto(chatId,variant.buffer,'HOMESTRO · SZENE '+(i+1)+'/6 · '+['HOOK','LIFESTYLE','DETAIL','BENEFIT','STIMMUNG','CALL TO ACTION'][i]+'\n'+item.product.title+'\n'+(i===0?'ab '+result.price+' € | ':'')+'homestro.de',{inline_keyboard:[[{text:'Vybrat '+(i+1),callback_data:'banner_select:'+id+':'+i}]]});
       }
       try {
         if(typeof createBannerVideo!=='function')throw new Error('BANNER_VIDEO_ENCODER_UNAVAILABLE');

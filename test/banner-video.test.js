@@ -15,3 +15,18 @@ test('video encoder rejects anything other than six valid image buffers',async()
  const {createBannerVideo}=require('../banner-video');
  await assert.rejects(()=>createBannerVideo({variants:[]}),/BANNER_VIDEO_REQUIRES_SIX_IMAGES/);
 });
+
+test('production Dockerfiles install ffmpeg and fail the build without libx264',()=>{
+ for(const file of ['../Dockerfile','../Dockerfile.homestro-fixed']){
+  const dockerfile=fs.readFileSync(require.resolve(file),'utf8');
+  assert.match(dockerfile,/apt-get install[^\n]*ffmpeg/);
+  assert.match(dockerfile,/ffmpeg -hide_banner -encoders[^\n]*grep -q 'libx264'/);
+  assert.match(dockerfile,/FFMPEG_PATH=\/usr\/bin\/ffmpeg/);
+ }
+});
+test('Telegram banner video encoder is injected and scene captions use real line breaks',()=>{
+ const telegram=fs.readFileSync(require.resolve('../telegram-bot.js'),'utf8');
+ assert.match(telegram,/generateBanner,createBannerVideo,uploadSelectedBanner/);
+ assert.match(telegram,/createBannerVideo\(\{variants\}\)/);
+ assert.match(telegram,/CALL TO ACTION'\]\[i\]\+'\\n'\+item\.product\.title/);
+});

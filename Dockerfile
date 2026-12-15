@@ -3,6 +3,7 @@ FROM node:20-bookworm-slim
 # Railway healthchecks + system Chromium for Playwright.
 RUN apt-get update \
   && apt-get install -y --no-install-recommends curl ca-certificates chromium ffmpeg fonts-dejavu-core python3 python3-venv python3-pip \
+  && ffmpeg -hide_banner -encoders 2>/dev/null | grep -q 'libx264' \
   && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -12,6 +13,7 @@ ENV NODE_ENV=production
 ENV PORT=8080
 ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 ENV CHROMIUM_PATH=/usr/bin/chromium
+ENV FFMPEG_PATH=/usr/bin/ffmpeg
 
 COPY package.json ./
 RUN npm install --omit=dev
