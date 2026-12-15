@@ -33,7 +33,7 @@ test('Telegram banner selection calls guarded Shopify upload',()=>{
  assert.match(telegram,/callback_data:'banner_select:'/);
  assert.match(telegram,/uploadSelectedBanner\(\{product:item\.product,buffer:variant\.buffer,filename:variant\.filename\}\)/);
  assert.match(telegram,/generationAttempted/);
- assert.match(telegram,/estimated API/);
+ assert.match(telegram,/Geschätzte API-kosten/);
  assert.match(server,/BANNER_PRODUCT_REJECTED/);
  assert.match(server,/SHOPIFY_BANNER_NOT_FEATURED_FIRST/);
 });
