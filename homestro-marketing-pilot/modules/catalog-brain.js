@@ -40,8 +40,8 @@ export function catalogDecision(product,{demand=null,demandUpdatedAt=null,now=ne
 // One coordinator for existing ingestion and existing workers. No second publisher,
 // no provider/model calls and no inferred approval of imported media or TikTok previews.
 export class CatalogBrain{
-  constructor({pool,processProduct,afterPrepare=async()=>{},autoApprovalEnabled=false,enabled=true,batchSize=8,clock=()=>new Date(),excludedProductIds=[]}){
-    Object.assign(this,{pool,processProduct,afterPrepare,autoApprovalEnabled,enabled,clock,excludedProductIds});
+  constructor({pool,processProduct,afterPrepare=async()=>{},autoApprovalEnabled=false,enabled=true,readEnabled=true,batchSize=8,clock=()=>new Date(),excludedProductIds=[]}){
+    Object.assign(this,{pool,processProduct,afterPrepare,autoApprovalEnabled,enabled,readEnabled,clock,excludedProductIds});
     this.batchSize=Math.max(1,Math.min(20,Number(batchSize)||8));this.busy=false;
   }
   async migrate(){await this.pool.query(`CREATE TABLE IF NOT EXISTS marketing_catalog_brain(
@@ -158,7 +158,7 @@ export class CatalogBrain{
     }
     const products=rows.map(r=>({...r,currentReceipts:receipts.filter(x=>x.product_id===r.product_id&&x.revision===r.decision?.revision)
       .map(({channel,status,count})=>({channel,status,count}))}));
-    return {generatedAt:this.clock().toISOString(),enabled:this.enabled,publicationAutoApprovalEnabled:this.autoApprovalEnabled,counts,products,pageInfo,adSpendEUR:0,paidGenerationAuthorized:false,
+    return {generatedAt:this.clock().toISOString(),enabled:this.enabled,catalog_read_enabled:this.readEnabled,worker_enabled:this.enabled,publicationAutoApprovalEnabled:this.autoApprovalEnabled,counts,products,pageInfo,adSpendEUR:0,paidGenerationAuthorized:false,
       note:'Prepared or queued is distinct from published; motion generation requires an approved price.'};
   }
 }
