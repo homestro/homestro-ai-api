@@ -14,6 +14,7 @@ test('plain product names and natural marketing requests use Shopify lookup',()=
 test('Czech admin replies and German customer copy are separated',()=>{
  assert.match(telegram,/const isCzech=/);
  assert.match(telegram,/Produkt nalezen a ověřen v Shopify/);
+ assert.match(telegram,/!product\.onlineStoreUrl/);
  assert.match(telegram,/Facebook · DE/);
  assert.match(telegram,/Instagram · DE/);
  assert.match(telegram,/Entwürfe – keine Anzeige/);
