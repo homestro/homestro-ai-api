@@ -37,3 +37,18 @@ test('Telegram banner selection calls guarded Shopify upload',()=>{
  assert.match(server,/BANNER_PRODUCT_REJECTED/);
  assert.match(server,/SHOPIFY_BANNER_NOT_FEATURED_FIRST/);
 });
+
+test('all text and vision OpenAI calls are pinned to gpt-4o-mini with one short attempt',()=>{
+ const source=fs.readFileSync(require.resolve('../server.js'),'utf8');
+ const aiProduct=source.slice(source.indexOf('async function aiProduct('),source.indexOf("\n\napp.post('/api/ai/product'"));
+ const vision=source.slice(source.indexOf('async function imageIsRelevant('),source.indexOf('\nasync function addMedia(',source.indexOf('async function imageIsRelevant(')));
+ const telegram=fs.readFileSync(require.resolve('../telegram-bot'),'utf8');
+ assert.match(aiProduct,/const model='gpt-4o-mini'/);
+ assert.match(aiProduct,/description:\s*String\(input\?\.description\|\|''\)\.slice\(0,1800\)/);
+ assert.match(aiProduct,/max_output_tokens:2200/);
+ assert.match(aiProduct,/const attempts=\[\{max_output_tokens:2200\}\]/);
+ assert.match(vision,/const model='gpt-4o-mini'/);
+ assert.match(vision,/detail:'low'/);
+ assert.match(vision,/attempt<1/);
+ assert.match(telegram,/model:'gpt-4o-mini'/);
+});
