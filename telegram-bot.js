@@ -221,6 +221,10 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,searchPr
         const [action,id,indexText]=data.split(':');
         const item=pendingBanners.get(id);
         if(!item){await send(callbackChatId,'Dieser Banner-Entwurf ist abgelaufen. Bitte /banner erneut senden.');return;}
+        if(action==='banner_generate'){
+          await generateApprovedBanner(callbackChatId,id,item);
+          return;
+        }
         if(action==='banner_select'){
           const index=Number(indexText);
           const variant=item.variants?.[index];
@@ -262,7 +266,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,searchPr
       const command=text.split(/\s+/)[0].split('@')[0].toLowerCase();
       const splitAt=text.indexOf(' '),argument=splitAt<0?'':text.slice(splitAt+1).trim();
       if(['/start','/help'].includes(command)) {
-        await send(chatId,'Homestro + MS Handwerk Steuerung\n/report – Status Homestro und MS Handwerk\n/reklama Thema oder Produkt – Werbeentwürfe\n/inzerat – 3 Kleinanzeigen-Texte für MS Handwerk\n/werbung Produktname oder Shopify-URL – Produktentwürfe\n/banner Produktname oder Shopify-URL – Produktfoto und geschätzte KI-Kosten anzeigen\n/banner_confirm ID – kostenpflichtige Freigabe für drei fotorealistische KI-Banner\n\nDanach Variante 1, 2 oder 3 auswählen. Nur die gewählte Variante wird nach erneuter Shopify-Prüfung als Hauptbild gespeichert.');
+        await send(chatId,'Homestro Marketing-Assistent\\nSchreib einfach název produktu nebo požadavek česky či německy – například „Erazer XP6“ nebo „udělej marketing na Erazer XP6“. Najdu produkt, připravím německé texty pro Facebook a Instagram a nabídnu tlačítko pro tři AI plakáty. Placená generace se spustí až po kliknutí.\\n/report – stav pilota\\n/inzerat – Kleinanzeigen návrhy pro MS Handwerk');
         return;
       }
       if(command==='/inzerat') {
@@ -281,40 +285,52 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,searchPr
       }
       if(command==='/banner_confirm') {
         const id=argument.trim(),item=pendingBanners.get(id);
-        if(!item||Date.now()-item.createdAt>30*60*1000){pendingBanners.delete(id);await send(chatId,'Banner-Freigabe nicht gefunden oder abgelaufen. Bitte /banner erneut senden.');return;}
-        if(item.generating){await send(chatId,'Die drei Banner werden bereits erstellt.');return;}
-        if(item.generationAttempted){await send(chatId,'Für diese Freigabe wurde bereits ein Generierungsversuch gestartet. Bitte erstelle mit /banner eine neue Kostenfreigabe; es wird kein automatischer Wiederholungsversuch ausgeführt.');return;}
-        item.generationAttempted=true;
-        item.generating=true;
-        try{
-          const result=await generateBanner({product:item.product});
-          const variants=Array.isArray(result?.variants)?result.variants:[];
-          if(variants.length!==3||variants.some(v=>!Buffer.isBuffer(v.buffer)))throw new Error('BANNER_THREE_VARIANTS_REQUIRED');
-          item.generating=false;item.confirmed=true;item.variants=variants;
-          for(let i=0;i<variants.length;i++){
-            const variant=variants[i];
-            await sendPhoto(chatId,variant.buffer,'HOMESTRO · '+['EDEL','STIMMUNG','PLAKATIV'][i]+'\n'+item.product.title+'\nab '+result.price+' € | homestro.de',{inline_keyboard:[[{text:'Vybrat '+(i+1),callback_data:'banner_select:'+id+':'+i}]]});
-          }
-          await send(chatId,'Alle drei Banner wurden erstellt. Wähle jetzt Variante 1, 2 oder 3. Erst danach wird das gewählte Motiv als erstes Shopify-Produktbild gespeichert.');
-        }catch(error){item.generating=false;console.warn('[telegram] BANNER_GENERATION_FAILED '+String(error?.message||'FAILED'));await send(chatId,'Banner konnten nicht erstellt werden: '+String(error?.message||'BANNER_GENERATION_FAILED')+'. Es wurde kein Shopify-Bild geändert.');}
+        if(!item){await send(chatId,'Potvrzení plakátů nebylo nalezeno nebo vypršelo. Pošli znovu název produktu.');return;}
+        await generateApprovedBanner(chatId,id,item);
         return;
       }
-      // Ordinary messages may be an exact Shopify product title or a natural-language banner request.
+      // Product names and marketing requests are handled before generic chat.
       if(!command.startsWith('/')) {
-        const bannerIntent=/\b(?:plak(?:at|át)|poster|banner|werbung|werbeanzeige|werbefoto|reklam(?:a|u|ni|ní)|foto|fotky|bilder?|obrazek|obrázek)\b/i.test(text);
-        let productQuery=text;
-        if(bannerIntent) {
-          const afterPreposition=text.match(/\b(?:für|fuer|for|von|of|na|pro|o|sobre)\s+(.+)$/i);
-          if(afterPreposition) productQuery=afterPreposition[1].trim();
-          else productQuery=text.replace(/^.*?\b(?:plak(?:at|át)|poster|banner|werbung|werbeanzeige|werbefoto|reklam(?:a|u|ni|ní)|foto|fotky|bilder?|obrazek|obrázek)\b/i,'').trim();
-          productQuery=productQuery.replace(/\bprodukt(?:u|em)?\b/gi,' ').replace(/^[\s:,-]+|[\s?!.,]+$/g,'').trim();
-        }
-        if(productQuery) {
-          let matchedProduct=null;
-          try { matchedProduct=await findProduct?.(productQuery); }
-          catch(error) { console.warn('[telegram] NATURAL_PRODUCT_LOOKUP_FAILED '+String(error?.message||'LOOKUP_FAILED')); }
-          if(matchedProduct) { await startBannerPreview(chatId,productQuery,matchedProduct); return; }
-          if(bannerIntent) { await send(chatId,'Nenašel jsem odpovídající aktivní produkt v Shopify: „'+productQuery.slice(0,180)+'“. Zkontroluj název produktu. Generování se nespustilo.'); return; }
+        const lang=isCzech(text)?'cs':(/[äöüß]/i.test(text)||/\b(?:mach|bitte|erstelle|werbung|marketing|produkt|für|fuer)\b/i.test(text)?'de':'cs');
+        const marketingIntent=/\b(?:marketing|werbung|werbeanzeige|werbefoto|reklam(?:a|u|ni|ní)|plak(?:at|át)|poster|banner|foto|fotky|bilder?|obrazek|obrázek|facebook|instagram|reklamu)\b/i.test(text);
+        const shortProductQuery=text.length<=90&&!/[?!.]{1,}/.test(text);
+        if(marketingIntent||shortProductQuery) {
+          let productQuery=text;
+          if(marketingIntent) {
+            const afterPreposition=text.match(/\b(?:für|fuer|auf|for|von|of|na|pro|o|on|s|se)\s+(.+)$/i);
+            if(afterPreposition)productQuery=afterPreposition[1].trim();
+            else productQuery=text.replace(/^.*?\b(?:marketing|werbung|werbeanzeige|werbefoto|reklam(?:a|u|ni|ní)|plak(?:at|át)|poster|banner|foto|fotky|bilder?|obrazek|obrázek|facebook|instagram|reklamu)\b/i,'').trim();
+            productQuery=productQuery.replace(/\b(?:produkt(?:u|em)?|na|pro|für|fuer)\b/gi,' ').replace(/^[\s:,-]+|[\s?!.,]+$/g,'').trim();
+          }
+          if(productQuery) {
+            let product=null,candidates=[];
+            try{product=await findProduct?.(productQuery);}catch(error){console.warn('[telegram] NATURAL_PRODUCT_LOOKUP_FAILED '+String(error?.message||'LOOKUP_FAILED'));}
+            if(!product&&typeof searchProducts==='function') {
+              try{candidates=await searchProducts(productQuery)||[];}catch(error){console.warn('[telegram] NATURAL_PRODUCT_CANDIDATES_FAILED '+String(error?.message||'LOOKUP_FAILED'));}
+              const words=productQuery.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').split(/[^a-z0-9]+/).filter(w=>w.length>1);
+              const ranked=candidates.map(p=>{
+                const title=String(p.title||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+                const hits=words.filter(w=>title.includes(w)).length;
+                return {product:p,score:words.length?hits/words.length:0};
+              }).sort((a,b)=>b.score-a.score);
+              if(ranked[0]?.score>=0.6)product=ranked[0].product;
+              if(!product) {
+                const suggestions=candidates.filter(p=>p.status==='ACTIVE'&&!(p.tags||[]).some(t=>['homestro-ai-rejected','homestro-qa-rejected'].includes(String(t).toLowerCase()))&&p.featuredImage?.url&&(p.variants?.nodes||[]).some(v=>Number(v.inventoryQuantity)>0))
+                  .slice(0,5).map((p,i)=>(i+1)+'. '+p.title).join('\n');
+                const rejected=ranked.find(x=>(x.product.tags||[]).some(t=>['homestro-ai-rejected','homestro-qa-rejected'].includes(String(t).toLowerCase())));
+                if(rejected) {
+                  const tag=rejected.product.tags.find(t=>['homestro-ai-rejected','homestro-qa-rejected'].includes(String(t).toLowerCase()));
+                  await send(chatId,lang==='cs'?'Produkt „'+rejected.product.title+'“ je blokovaný štítkem '+tag+'. Reklamu nevytvořím.'+(suggestions?'\n\nPět aktivních alternativ:\n'+suggestions:''):'Produkt „'+rejected.product.title+'“ ist durch das Tag '+tag+' gesperrt.'+(suggestions?'\n\nFünf aktive Alternativen:\n'+suggestions:''));
+                  return;
+                }
+                const prefix=lang==='cs'?'Produkt „'+productQuery+'“ jsem v Shopify nenašel.':'Ich habe „'+productQuery+'“ in Shopify nicht gefunden.';
+                await send(chatId,prefix+(suggestions?'\n\nPět nejbližších aktivních produktů připravených k propagaci:\n'+suggestions:'\n\nV Shopify se nepodařilo najít vhodný aktivní produkt.'));
+                if(marketingIntent)return;
+              }
+            }
+            if(product){await startBannerPreview(chatId,productQuery,product,lang);return;}
+            if(marketingIntent)return;
+          }
         }
       }
       let aiPrompt=text.slice(0,3000);
