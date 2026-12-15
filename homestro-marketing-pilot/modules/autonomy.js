@@ -28,11 +28,14 @@ export async function autoSelectTopPrepared(store,cfg,limit=10) {
     log('AUTONOMY_AUTOSELECT_SKIPPED',{reason:'EXPLICIT_PRODUCT_ALLOWLIST_PRESENT',allowlistCount:cfg.organicPublishProductIds.length,adSpendEUR:0});
     return cfg.organicPublishProductIds;
   }
-  // Keep the previously owner-rejected dog finger toothbrush out of every organic cycle.
+  // Owner rejections and a higher-value, pet-free organic shortlist.
   cfg.excludedProductIds ||= [];
   const ownerRejectedIds=['gid://shopify/Product/16025694503294'];
   for(const id of ownerRejectedIds)if(!cfg.excludedProductIds.includes(id))cfg.excludedProductIds.push(id);
   const max=Math.max(1,Math.min(10,Number.isInteger(limit)?limit:10));
+  const minPriceEUR=35,minMarginPct=20;
+  const excludedTerms=/(ohrreinigung|tier|hund|katze|t(?:ü|ue)cher|pet|dog|cat|wipes?)/i;
+  const priorityTerms=/(auto|moto|fahrzeug|werkzeug|werkstatt|garage|garten|haushalt|heimwerker|handwerk|maschine|zubehör|zubehoer)/i;
   const candidates=(await store.pool.query(`SELECT p.id,p.document,b.decision,b.priority
     FROM marketing_catalog_brain b JOIN marketing_products p ON p.id=b.product_id
     WHERE b.state='prepared' AND b.decision->>'eligible'='true'
@@ -41,44 +44,52 @@ export async function autoSelectTopPrepared(store,cfg,limit=10) {
       AND p.document->>'revision'=b.source_revision
       AND p.document->>'revision'=b.decision->>'revision'
       AND NOT (p.id=ANY($2::text[]))
-    ORDER BY b.priority DESC,p.id ASC LIMIT $1`,[Math.min(100,max*10),cfg.excludedProductIds])).rows;
-  const selected=[];
+    ORDER BY b.priority DESC,p.id ASC LIMIT $1`,[200,cfg.excludedProductIds])).rows;
+  const skipped={excludedPetOrCleaning:0,belowPriceFloor:0,marginBelowFloor:0,invalidSource:0};
+  const ranked=[];
   for(const row of candidates) {
-    if(selected.length>=max)break;
     const product=row.document||{},copy=product.localized||{};
-    if(product.status!=='ACTIVE' || product.rejected===true ||
-      !product.revision || row.decision?.eligible!==true ||
-      copy.language!=='de' || typeof copy.title!=='string' || !copy.title.trim() ||
-      typeof copy.hook!=='string' || !copy.hook.trim())continue;
+    const text=[product.title,product.handle,product.productType,product.categoryKey,product.description,copy.title,copy.hook].filter(Boolean).join(' ');
+    if(excludedTerms.test(text)){skipped.excludedPetOrCleaning++;continue;}
+    const prices=(Array.isArray(product.variants)?product.variants:[]).filter(v=>v?.available!==false&&Number(v?.price)>0).map(v=>Number(v.price));
+    const priceEUR=prices.length?Math.max(...prices):0;
+    if(priceEUR<minPriceEUR){skipped.belowPriceFloor++;continue;}
+    const landedCost=Number(product.landedCost);
+    const marginPct=Number.isFinite(landedCost)&&landedCost>0?((priceEUR-landedCost)/priceEUR)*100:null;
+    if(marginPct!==null&&marginPct<minMarginPct){skipped.marginBelowFloor++;continue;}
+    const categoryPriority=priorityTerms.test(text),priority=Number(row.priority)||0;
+    const score=priority+Math.min(priceEUR,250)*2+(marginPct===null?0:marginPct*2)+(categoryPriority?250:0);
+    ranked.push({row,product,copy,priceEUR,marginPct,categoryPriority,score});
+  }
+  ranked.sort((a,b)=>b.score-a.score||a.row.id.localeCompare(b.row.id));
+  const selected=[];
+  for(const candidate of ranked) {
+    if(selected.length>=max)break;
+    const {row,product,copy,priceEUR,marginPct,categoryPriority}=candidate;
+    if(product.status!=='ACTIVE'||product.rejected===true||!product.revision||row.decision?.eligible!==true||copy.language!=='de'||typeof copy.title!=='string'||!copy.title.trim()||typeof copy.hook!=='string'||!copy.hook.trim()){skipped.invalidSource++;continue;}
     const source=extractMedia(Array.isArray(product.media)?product.media:[]);
-    if(!source.images.length)continue;
+    if(!source.images.length){skipped.invalidSource++;continue;}
     const sourceKeys=new Set(source.images.map(carouselAssetKey));
     const posts=(await store.pool.query(`SELECT id,channel,payload FROM marketing_posts
-      WHERE product_id=$1 AND status='draft_queued'
-        AND channel IN ('facebook','instagram')
-        AND payload->>'productRevision'=$2
+      WHERE product_id=$1 AND status='draft_queued' AND channel IN ('facebook','instagram'
+        ) AND payload->>'productRevision'=$2
         AND COALESCE(payload->>'importedMedia','false')<>'true'
-        AND COALESCE(payload->>'format','') IN ('image','carousel')
-        AND COALESCE(payload->>'videoURL','')=''
+        AND COALESCE(payload->>'format','') IN ('image','carousel') AND COALESCE(payload->>'videoURL','')=''
       ORDER BY created_at DESC LIMIT 10`,[row.id,product.revision])).rows;
     const hasVerifiedPhotoPost=posts.some(post=>{
       const payload=post.payload||{},images=payload.imageURLs;
-      if(typeof payload.caption!=='string' || !payload.caption.includes(copy.hook) ||
-        !Array.isArray(images) || images.length<1 || images.length>10)return false;
+      if(typeof payload.caption!=='string'||!payload.caption.includes(copy.hook)||!Array.isArray(images)||images.length<1||images.length>10)return false;
       return images.every(raw=>{
-        try {
-          const u=new URL(raw),match=u.pathname.match(/^\/marketing-assets\/([a-f0-9]{64})\.jpg$/);
-          return u.origin===cfg.publicOrigin && !u.search && !u.hash &&
-            !u.username && !u.password && Boolean(match && sourceKeys.has(match[1]));
-        } catch { return false; }
+        try{const u=new URL(raw),match=u.pathname.match(/^\/marketing-assets\/([a-f0-9]{64})\.jpg$/);
+          return u.origin===cfg.publicOrigin&&!u.search&&!u.hash&&!u.username&&!u.password&&Boolean(match&&sourceKeys.has(match[1]));
+        }catch{return false;}
       });
     });
     if(!hasVerifiedPhotoPost)continue;
-    selected.push({productId:row.id,title:String(copy.title).replace(/\s+/g,' ').trim().slice(0,140)});
+    selected.push({productId:row.id,title:String(copy.title).replace(/\s+/g,' ').trim().slice(0,140),priceEUR:Number(priceEUR.toFixed(2)),marginPct:marginPct===null?null:Number(marginPct.toFixed(1)),categoryPriority});
   }
   cfg.organicPublishProductIds=selected.map(x=>x.productId);
-  log('AUTONOMY_PREPARED_PRODUCTS_SELECTED',{policy:'homestro-reviewed-organic-v1',
-    count:selected.length,limit:max,products:selected,adSpendEUR:0,paidGenerationPerformed:false});
+  log('AUTONOMY_PREPARED_PRODUCTS_SELECTED',{policy:'homestro-reviewed-organic-v1',count:selected.length,limit:max,minPriceEUR,minMarginPct,skipped,products:selected,adSpendEUR:0,paidGenerationPerformed:false});
   return cfg.organicPublishProductIds;
 }
 
