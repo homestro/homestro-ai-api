@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {reviewedSource,publicationWindow,verifyHistory,approveReviewed,autoSelectTopPrepared} from '../modules/autonomy.js';
 import {carouselAssetKey} from '../modules/media.js';
+import {CatalogBrain} from '../modules/catalog-brain.js';
 
 test('automatic preparation requires validated German content but not a separate price review',()=>{
   const good={rightsVerified:true,contentReviewed:true,priceReviewed:true,germanCopy:{language:'de'}};
@@ -54,6 +55,30 @@ test('autoSelectTopPrepared never replaces a non-empty explicit allowlist or run
   assert.deepEqual(await autoSelectTopPrepared(store,disabled,10),[]);
   assert.equal(calls,0);
 });
+
+test('CatalogBrain runs prepared-product approval handoff when due_records is zero',async()=>{
+  let handoffs=0;
+  const pool={
+    connect:async()=>({query:async sql=>{
+      if(sql.includes('pg_try_advisory_lock'))return {rows:[{locked:true}]};
+      return {rows:[]};
+    },release:()=>{}}),
+    query:async sql=>{
+      if(sql.includes('SELECT document FROM marketing_products'))return {rows:[]};
+      if(sql.includes('to_regclass'))return {rows:[{present:null}]};
+      if(sql.includes('SELECT product_id,source_revision FROM marketing_catalog_brain'))return {rows:[]};
+      return {rows:[]};
+    }
+  };
+  const brain=new CatalogBrain({pool,processProduct:async()=>({}),enabled:true,
+    afterPrepare:async()=>{handoffs++;}});
+  const result=await brain.tick();
+  assert.equal(result.processed,0);
+  assert.equal(result.consumerPreparation.status,'existing_consumers_checked');
+  assert.equal(result.consumerPreparation.trigger,'zero_due_records');
+  assert.equal(handoffs,1);
+});
+
 test('publication uses Berlin local time in summer and winter',()=>{
   assert.equal(publicationWindow(new Date('2026-10-06T07:00:00Z')),true);
   assert.equal(publicationWindow(new Date('2026-10-06T20:00:00Z')),false);
