@@ -1919,6 +1919,11 @@ async function uploadSelectedBannerToShopify({product,buffer,filename}){
  const media=created.productCreateMedia?.media?.[0];if(!media?.id)throw new Error('SHOPIFY_BANNER_MEDIA_ID_MISSING');
  const reordered=await shopifyGraphQL('mutation($id:ID!,$moves:[MoveInput!]!){productReorderMedia(id:$id,moves:$moves){job{id} userErrors{field message}}}',{id:product.id,moves:[{id:media.id,newPosition:'0'}]});
  const reorderErrors=reordered.productReorderMedia?.userErrors||[];if(reorderErrors.length)throw new Error('SHOPIFY_BANNER_REORDER_FAILED');
+ const jobId=reordered.productReorderMedia?.job?.id;
+ if(jobId){for(let i=0;i<15;i++){const state=await shopifyGraphQL('query($id:ID!){node(id:$id){... on Job{done}}}',{id:jobId});if(state.node?.done===true)break;await new Promise(resolve=>setTimeout(resolve,1000));}}
+ const verify=await shopifyGraphQL('query($id:ID!){product(id:$id){media(first:5){nodes{id}}}}',{id:product.id});
+ const firstMedia=verify.product?.media?.nodes?.[0]?.id;
+ if(firstMedia!==media.id)throw new Error('SHOPIFY_BANNER_NOT_FEATURED_FIRST');
  return {productId:product.id,mediaId:media.id,featured:true,url:media.image?.url||null};
 }
 void Promise.resolve(registerTelegramBot(app,{
