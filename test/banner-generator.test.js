@@ -29,7 +29,9 @@ test('Telegram banner selection calls guarded Shopify upload',()=>{
  const telegram=fs.readFileSync(require.resolve('../telegram-bot'),'utf8');
  const server=fs.readFileSync(require.resolve('../server.js'),'utf8');
  assert.match(telegram,/command==='\/banner_confirm'/);
- assert.match(telegram,/callback_data:'banner_select:'/);\n assert.match(telegram,/banner_carousel:/);\n assert.match(server,/uploadBannerCarouselToShopify/);
+ assert.match(telegram,/callback_data:'banner_select:'/);
+ assert.match(telegram,/banner_carousel:/);
+ assert.match(server,/uploadBannerCarouselToShopify/);
  assert.match(telegram,/uploadSelectedBanner\(\{product:item\.product,buffer:variant\.buffer,filename:variant\.filename\}\)/);
  assert.match(telegram,/generationAttempted/);
  assert.match(telegram,/Odhad AI nákladů/);
