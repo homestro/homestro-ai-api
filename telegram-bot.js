@@ -291,9 +291,9 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,searchPr
       }
       // Product names and marketing requests are handled before generic chat.
       if(!command.startsWith('/')) {
-        const lang=isCzech(text)?'cs':(/[äöüß]/i.test(text)||/\b(?:mach|bitte|erstelle|werbung|marketing|produkt|für|fuer)\b/i.test(text)?'de':'cs');
+        const lang=isCzech(text)?'cs':(/[äöüß]/i.test(text)||/\b(?:hallo|guten|danke|mach|bitte|erstelle|werbung|marketing|produkt|für|fuer)\b/i.test(text)?'de':'cs');
         const marketingIntent=/\b(?:marketing|werbung|werbeanzeige|werbefoto|reklam(?:a|u|ni|ní)|plak(?:at|át)|poster|banner|foto|fotky|bilder?|obrazek|obrázek|facebook|instagram|reklamu)\b/i.test(text);
-        const shortProductQuery=text.length<=90&&!/[?!.]{1,}/.test(text)&&!/\\b(?:ahoj|čau|cau|dobrý den|dobry den|děkuji|dekuji|díky|diky|prosím|prosim|hello|hi|hallo|guten morgen|guten tag|danke|wie geht|co je|jak se)\\b/i.test(text);
+        const shortProductQuery=text.length<=90&&!/[?!.]{1,}/.test(text)&&!/\b(?:ahoj|čau|cau|dobrý den|dobry den|děkuji|dekuji|díky|diky|prosím|prosim|hello|hi|hallo|guten morgen|guten tag|danke|wie geht|co je|jak se)\b/i.test(text);
         if(marketingIntent||shortProductQuery) {
           let productQuery=text;
           if(marketingIntent) {
@@ -315,7 +315,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,searchPr
               }).sort((a,b)=>b.score-a.score);
               if(ranked[0]?.score>=0.6)product=ranked[0].product;
               if(!product) {
-                const suggestions=candidates.filter(p=>p.status==='ACTIVE'&&!(p.tags||[]).some(t=>['homestro-ai-rejected','homestro-qa-rejected'].includes(String(t).toLowerCase()))&&p.featuredImage?.url&&(p.variants?.nodes||[]).some(v=>Number(v.inventoryQuantity)>0))
+                const suggestions=ranked.filter(x=>x.product.status==='ACTIVE'&&!(x.product.tags||[]).some(t=>['homestro-ai-rejected','homestro-qa-rejected'].includes(String(t).toLowerCase()))&&x.product.featuredImage?.url&&(x.product.variants?.nodes||[]).some(v=>Number(v.inventoryQuantity)>0)).slice(0,5).map((x,i)=>(i+1)+'. '+x.product.title).join('\n');
                   .slice(0,5).map((p,i)=>(i+1)+'. '+p.title).join('\n');
                 const rejected=ranked.find(x=>x.score>=0.6&&(x.product.tags||[]).some(t=>['homestro-ai-rejected','homestro-qa-rejected'].includes(String(t).toLowerCase())));
                 if(rejected) {
