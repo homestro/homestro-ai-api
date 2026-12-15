@@ -106,27 +106,30 @@ function adDraft(product) {
   const price=variant?.price?Number(variant.price).toLocaleString('de-DE',{style:'currency',currency:'EUR'}):'';
   const priceLine=price?' Ab '+price+'.':'';
   const fb='Neu bei Homestro: '+title+'.'+priceLine+'\nJetzt im Shop ansehen: '+url;
+  const instagram='Ein echtes Highlight für deinen Alltag: '+title+'.'+priceLine+'\nEntdecke das Produkt jetzt bei Homestro. Link im Shop: '+url+'\n#Homestro #Wohnen #Alltag';
   const googleHeadline=title.length<=30?title:title.slice(0,27).replace(/\s+\S*$/,'')+'…';
   const googleDescription=('Entdecke '+title+' bei Homestro. Details und Verfügbarkeit im Shop.').slice(0,90);
   const tiktok='Schon entdeckt? '+title+'.'+priceLine+'\nMehr erfahren: '+url;
   return [
     'WERBUNG-ENTWÜRFE · NICHT VERÖFFENTLICHT',
     '',
-    'Facebook',
+    'Facebook · DE',
     fb,
     '',
-    'Google Ads',
+    'Instagram · DE',
+    instagram,
+    '',
+    'Google Ads · DE',
     'Headline: '+googleHeadline,
     'Description: '+googleDescription,
     'Final URL: '+url,
     '',
-    'TikTok',
+    'TikTok · DE',
     tiktok,
     '',
-    'Alle drei Texte sind Entwürfe. Keine Anzeige und kein Budget wurde aktiviert.'
+    'Deutsche Werbetexte. Entwürfe בלבד – keine Anzeige und kein Budget wurde aktiviert.'
   ].join('\n');
 }
-
 function registerTelegramBot(app,{env=process.env,getStatus,findProduct,generateBanner,uploadSelectedBanner,bannerEstimateUSD=0.07}={}) {
   const pendingBanners=new Map();
   const token=String(env.TELEGRAM_BOT_TOKEN||'').trim();
@@ -150,11 +153,11 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,generate
     if(!response.ok||data.ok!==true)throw new Error('TELEGRAM_SEND_PHOTO_FAILED');
     return data.result;
   };
-  const send=async(chatId,text)=>{
+  const send=async(chatId,text,replyMarkup)=>{
     const value=String(text||'').slice(0,MAX_MESSAGE_LENGTH);
     try{
-      await telegramApi(token,'sendMessage',{chat_id:String(chatId),text:value,disable_web_page_preview:true});
-      console.log('[telegram] SEND_OK '+JSON.stringify({length:value.length}));
+      await telegramApi(token,'sendMessage',{chat_id:String(chatId),text:value,disable_web_page_preview:true,...(replyMarkup?{reply_markup:replyMarkup}:{})});
+      console.log('[telegram] SEND_OK '+JSON.stringify({length:value.length,keyboard:Boolean(replyMarkup)}));
       return true;
     } catch(error) {
       console.warn('[telegram] SEND_FAILED '+String(error?.message||'SEND_FAILED'));
