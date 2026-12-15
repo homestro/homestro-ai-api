@@ -289,14 +289,21 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,generate
           });
           const payload=await response.json();
           const answer=payload?.choices?.[0]?.message?.content;
-          if(!response.ok||!answer)throw new Error('OPENAI_REPLY_UNAVAILABLE');
+          if(!response.ok||!answer) {
+            const providerError=payload?.error||{};
+            const detail=String(providerError.message||'No response content').replace(/[\\r\\n]+/g,' ').slice(0,500);
+            const code=String(providerError.code||providerError.type||'unknown').slice(0,100);
+            const failure=new Error('OPENAI_HTTP_'+response.status+' '+code+': '+detail);
+            failure.httpStatus=response.status; failure.providerCode=code;
+            throw failure;
+          }
           await send(chatId,String(answer).slice(0,MAX_MESSAGE_LENGTH));
         } catch(error) {
-          console.warn('[telegram] AI_REPLY_FAILED '+String(error?.message||'AI_REPLY_FAILED'));
+          console.warn('[telegram] AI_REPLY_FAILED '+JSON.stringify({httpStatus:error?.httpStatus||null,providerCode:error?.providerCode||null,message:String(error?.message||'AI_REPLY_FAILED').slice(0,600)}));
           if(command==='/reklama') {
-            await send(chatId,msHandwerkAdDraft(argument)+'\\n\\nOpenAI momentálně vrací HTTP 401; tento bezpečný šablonový návrh je záložní režim. Po opravě OPENAI_API_KEY bude /reklama používat AI.');
+            await send(chatId,msHandwerkAdDraft(argument)+'\\n\\nOpenAI odpověď selhala: '+String(error?.message||'neznámá chyba')+'. Toto je bezpečný šablonový návrh.');
           } else {
-            await send(chatId,'Zprávu jsem přijal, ale OpenAI ověření selhalo (HTTP 401). Volné konverzační odpovědi vyžadují platný OPENAI_API_KEY. /report funguje nezávisle na OpenAI.');
+            await send(chatId,'Zprávu jsem přijal, ale OpenAI API vrátilo chybu: '+String(error?.message||'neznámá chyba')+'. /report funguje nezávisle na OpenAI.');
           }
         }
       } else {
