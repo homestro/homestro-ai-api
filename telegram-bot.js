@@ -324,7 +324,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,searchPr
                   return;
                 }
                 const prefix=lang==='cs'?'Produkt „'+productQuery+'“ jsem v Shopify nenašel.':'Ich habe „'+productQuery+'“ in Shopify nicht gefunden.';
-                const notFoundTail=lang==='cs'?(suggestions?'\\n\\nPět nejbližších aktivních produktů připravených k propagaci:\\n'+suggestions:'\\n\\nV Shopify se nepodařilo najít vhodný aktivní produkt.'):(suggestions?'\\n\\nFünf passende aktive Produkte mit Bestand:\\n'+suggestions:'\\n\\nIn Shopify wurde kein passendes aktives Produkt gefunden.');
+                const notFoundTail=lang==='cs'?(suggestions?'\n\nPět nejbližších aktivních produktů připravených k propagaci:\n'+suggestions:'\n\nV Shopify se nepodařilo najít vhodný aktivní produkt.'):(suggestions?'\n\nFünf passende aktive Produkte mit Bestand:\n'+suggestions:'\n\nIn Shopify wurde kein passendes aktives Produkt gefunden.');
                 await send(chatId,prefix+notFoundTail);
                 if(marketingIntent||shortProductQuery)return;
               }
