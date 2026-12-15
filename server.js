@@ -1961,7 +1961,14 @@ try {
  const msHandwerkSchedulerStarted=msHandwerkPipeline.startDailyScheduler({runOnBoot:true,app});
  console.log('[ms-handwerk] SCHEDULER_START '+JSON.stringify({enabled:msHandwerkPipeline.status().enabled,started:msHandwerkSchedulerStarted}));
  const msHandwerkBootRun=setTimeout(async()=>{
-  try { const result=await msHandwerkPipeline.runIfDue(); console.log('[ms-handwerk] BOOT_RUN_RESULT '+JSON.stringify(result)); }
+  try {
+   const result=await msHandwerkPipeline.runIfDue();
+   console.log('[ms-handwerk] BOOT_RUN_RESULT '+JSON.stringify(result));
+   if(result?.skipped==='ALREADY_RAN_TODAY') {
+    const prior=msHandwerkPipeline.status().lastCycle;
+    console.log('[ms-handwerk] EXISTING_CYCLE '+JSON.stringify({date:prior?.bundle?.date||null,cycleStatus:prior?.cycleStatus||null,videoAssetPresent:Boolean(prior?.videoFile),telegramDelivered:prior?.readyToPost?.readyToPost===true,telegramMessageId:prior?.readyToPost?.messageId||null,deliveryBlocker:prior?.readyToPost?.skipped||null}));
+   }
+  }
   catch(error) { console.warn('[ms-handwerk] BOOT_RUN_FAILED '+String(error?.message||'RUN_FAILED').slice(0,200)); }
  },60000);
  msHandwerkBootRun.unref?.();
