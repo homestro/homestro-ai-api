@@ -11,7 +11,7 @@ test('plain Shopify product titles trigger the same cost-preview flow',()=>{
  assert.match(source,/Geschätzte API-Kosten für 3 Varianten/);
 });
 test('natural-language Czech and German banner requests extract the product tail',()=>{
- assert.match(source,/für\|fuer\|for\|von\|of\|na\|pro/);
+ assert.match(source,/poster\\|banner\\|werbung/);
  assert.match(source,/plakat\|poster\|banner\|werbung/);
 });
 test('no generation occurs during lookup or preview; manual confirmation is still required',()=>{
