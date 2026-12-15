@@ -1,9 +1,0 @@
-[build]
-builder = "DOCKERFILE"
-dockerfilePath = "Dockerfile.homestro-fixed"
-
-[deploy]
-startCommand = "node ./server.js"
-restartPolicyType = "ALWAYS"
-
-# Homestro fixed deployment trigger 2026-09-16
