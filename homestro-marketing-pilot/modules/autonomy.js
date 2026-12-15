@@ -20,7 +20,14 @@ export function publicationWindow(now=new Date()) {
 // German copy, and a queued photo post whose rendered assets map to source product photos.
 // This mutates only the in-memory allowlist; it does not create media or call a provider.
 export async function autoSelectTopPrepared(store,cfg,limit=10) {
-  if(!cfg.autonomyEnabled || (cfg.organicPublishProductIds||[]).length) return [];
+  if(!cfg.autonomyEnabled) {
+    log('AUTONOMY_AUTOSELECT_SKIPPED',{reason:'POLICY_NOT_ENABLED',policy:cfg.autonomyPolicy||null,adSpendEUR:0});
+    return [];
+  }
+  if((cfg.organicPublishProductIds||[]).length) {
+    log('AUTONOMY_AUTOSELECT_SKIPPED',{reason:'EXPLICIT_PRODUCT_ALLOWLIST_PRESENT',allowlistCount:cfg.organicPublishProductIds.length,adSpendEUR:0});
+    return cfg.organicPublishProductIds;
+  }
   // Keep the previously owner-rejected dog finger toothbrush out of every organic cycle.
   cfg.excludedProductIds ||= [];
   const ownerRejectedIds=['gid://shopify/Product/16025694503294'];
@@ -77,8 +84,15 @@ export async function autoSelectTopPrepared(store,cfg,limit=10) {
 
 // Consent applies to reviewed source material only. Changed copy still passes ingestion gates.
 export async function approveReviewed(store,cfg) {
-  if(!cfg.autonomyEnabled)return;
-  if(!(cfg.organicPublishProductIds||[]).length)await autoSelectTopPrepared(store,cfg,10);
+  const allowlistCount=(cfg.organicPublishProductIds||[]).length;
+  log('AUTONOMY_APPROVAL_ENTER',{autonomyEnabled:cfg.autonomyEnabled===true,
+    policy:cfg.autonomyPolicy||null,allowlistCount,adSpendEUR:0});
+  if(cfg.autonomyEnabled!==true) {
+    log('AUTONOMY_APPROVAL_SKIPPED',{reason:'POLICY_NOT_ENABLED',autonomyEnabled:cfg.autonomyEnabled??null,
+      policy:cfg.autonomyPolicy||null,adSpendEUR:0});
+    return {approved:0,skipped:true,reason:'POLICY_NOT_ENABLED'};
+  }
+  if(!allowlistCount)await autoSelectTopPrepared(store,cfg,10);
   const result=await store.pool.query(`UPDATE marketing_posts s
     SET status='approved',approved_by='auto-verified-shopify-organic-v1',approved_at=now(),updated_at=now(),
       payload=jsonb_set(jsonb_set(s.payload,'{requiresReview}','false'::jsonb),'{adSpendEUR}','0'::jsonb)
@@ -126,7 +140,9 @@ export async function approveReviewed(store,cfg) {
     FROM q`).then(r=>r.rows?.[0]||{});
     log('AUTONOMY_APPROVAL_DIAGNOSTIC',d);
   }
-  log('AUTONOMY_APPROVAL',{policy:'homestro-reviewed-organic-v1',approved:result.rowCount});
+  log('AUTONOMY_APPROVAL',{policy:'homestro-reviewed-organic-v1',approved:result.rowCount,
+    selectedProductCount:(cfg.organicPublishProductIds||[]).length,adSpendEUR:0});
+  return {approved:result.rowCount,selectedProductCount:(cfg.organicPublishProductIds||[]).length};
 }
 
 // Read-only verification can settle an uncertain Instagram result only with an exact
