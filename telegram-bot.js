@@ -199,7 +199,8 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,searchPr
     const approval=lang==='cs'?'Po kliknutí se spustí placená AI generace šesti navazujících fotek. Video se sestaví lokálně bez dalších nákladů OpenAI. Shopify se změní až po tvém následném výběru nebo potvrzení karuselu.':'Mit dem Klick startest du die kostenpflichtige KI-Erstellung von sechs zusammenhängenden Bildern. Das Video wird lokal ohne zusätzliche OpenAI-Kosten erstellt. Shopify wird erst nach deiner anschließenden Auswahl oder Karussell-Freigabe geändert.';
     const button=lang==='cs'?'🎨 Vygenerovat 6 profi fotek + Video (cca 0,14 $)':'🎨 6 Profi-Fotos + Video generieren (ca. 0,14 $)';
     const productInfo=lang==='cs'?'Produkt: '+product.title+'\nCena: '+price+'\nShopify: ACTIVE · hlavní fotka ověřena · skladem':'Produkt: '+product.title+'\nPreis: '+price+'\nShopify: ACTIVE · Hauptbild geprüft · auf Lager';
-    const costLine=lang==='cs'?'Odhad AI nákladů za 6 fotorealistických scén: cca '\n\n'+productInfo+'\n\n'+adDraft(product)+'\n\n'+costLine+cost+'.\n'+approval,{inline_keyboard:[[{text:button,callback_data:'banner_generate:'+id}]]});
+    const costLine=lang==='cs'?'Odhad AI nákladů za 6 fotorealistických scén: cca $':'Geschätzte KI-Kosten für 6 fotorealistische Szenen: ca. $';
+    await send(chatId,lead+'\\n\\n'+productInfo+'\\n\\n'+adDraft(product)+'\\n\\n'+costLine+cost+'.\\n'+approval,{inline_keyboard:[[{text:button,callback_data:'banner_generate:'+id}]]});
     return true;
   };
   const generateApprovedBanner=async(chatId,id,item)=>{
