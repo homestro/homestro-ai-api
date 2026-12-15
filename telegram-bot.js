@@ -316,7 +316,6 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,searchPr
               if(ranked[0]?.score>=0.6)product=ranked[0].product;
               if(!product) {
                 const suggestions=ranked.filter(x=>x.product.status==='ACTIVE'&&!(x.product.tags||[]).some(t=>['homestro-ai-rejected','homestro-qa-rejected'].includes(String(t).toLowerCase()))&&x.product.featuredImage?.url&&(x.product.variants?.nodes||[]).some(v=>Number(v.inventoryQuantity)>0)).slice(0,5).map((x,i)=>(i+1)+'. '+x.product.title).join('\n');
-                  .slice(0,5).map((p,i)=>(i+1)+'. '+p.title).join('\n');
                 const rejected=ranked.find(x=>x.score>=0.6&&(x.product.tags||[]).some(t=>['homestro-ai-rejected','homestro-qa-rejected'].includes(String(t).toLowerCase())));
                 if(rejected) {
                   const tag=rejected.product.tags.find(t=>['homestro-ai-rejected','homestro-qa-rejected'].includes(String(t).toLowerCase()));
