@@ -200,7 +200,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,searchPr
     const button=lang==='cs'?'🎨 Vygenerovat 6 profi fotek + Video (cca 0,14 $)':'🎨 6 Profi-Fotos + Video generieren (ca. 0,14 $)';
     const productInfo=lang==='cs'?'Produkt: '+product.title+'\nCena: '+price+'\nShopify: ACTIVE · hlavní fotka ověřena · skladem':'Produkt: '+product.title+'\nPreis: '+price+'\nShopify: ACTIVE · Hauptbild geprüft · auf Lager';
     const costLine=lang==='cs'?'Odhad AI nákladů za 6 fotorealistických scén: cca $':'Geschätzte KI-Kosten für 6 fotorealistische Szenen: ca. $';
-    await send(chatId,lead+'\\n\\n'+productInfo+'\\n\\n'+adDraft(product)+'\\n\\n'+costLine+cost+'.\\n'+approval,{inline_keyboard:[[{text:button,callback_data:'banner_generate:'+id}]]});
+    await send(chatId,lead+'\n\n'+productInfo+'\n\n'+adDraft(product)+'\n\n'+costLine+cost+'.\n'+approval,{inline_keyboard:[[{text:button,callback_data:'banner_generate:'+id}]]});
     return true;
   };
   const generateApprovedBanner=async(chatId,id,item)=>{
