@@ -130,8 +130,9 @@ function adDraft(product) {
     'Deutsche Werbetexte. Entwürfe – keine Anzeige und kein Budget wurde aktiviert.'
   ].join('\n');
 }
-function registerTelegramBot(app,{env=process.env,getStatus,findProduct,searchProducts,generateBanner,createBannerVideo,uploadSelectedBanner,bannerEstimateUSD=0.07}={}) {
+function registerTelegramBot(app,{env=process.env,getStatus,findProduct,searchProducts,generateBanner,createBannerVideo,createLocalTestVideo,uploadSelectedBanner,bannerEstimateUSD=0.07}={}) {
   const pendingBanners=new Map();
+  let testVideoRunning=false;
   const token=String(env.TELEGRAM_BOT_TOKEN||'').trim();
   const secret=String(env.TELEGRAM_WEBHOOK_SECRET||'').trim();
   const configuredChat=String(env.TELEGRAM_CHAT_ID||'').trim();
@@ -310,6 +311,42 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,searchPr
       }
       if(command==='/inzerat') {
         await send(chatId,'MS HANDWERK & SERVICE · KLEINANZEIGEN\n\nAlte Anzeigen bitte nach deiner Prüfung selbst entfernen und diese Texte anschließend neu einstellen. Es wird nichts automatisch gelöscht oder veröffentlicht.\n\n'+buildKleinanzeigenDrafts());
+        return;
+      }
+      if(command==='/test_video') {
+        if(typeof createLocalTestVideo!=='function') {
+          await send(chatId,'Lokální video test není v tomto nasazení dostupný.');
+          return;
+        }
+        if(testVideoRunning) {
+          await send(chatId,'Testovací video se již vytváří. Počkej na dokončení.');
+          return;
+        }
+        testVideoRunning=true;
+        try {
+          await send(chatId,'Spouštím bezplatný lokální test: 6 testovacích PNG → FFmpeg → vertikální MP4. Bez OpenAI, Shopify a publikování.');
+          const result=await createLocalTestVideo();
+          await sendVideo(chatId,result.video,'HOMESTRO · LOKÁLNÍ TEST · 9:16 · 15 SEKUND');
+          const s=result.stats||{};
+          await send(chatId,[
+            'FFMPEG TEST · TECHNICKÝ VÝSLEDEK',
+            'Lokální obrázky: '+(s.imagesGenerated??6)+'/6',
+            'Zápis do temp složky: '+(s.writable?'OK':'NEOVĚŘENO'),
+            'Soubor: '+(s.sizeBytes??0)+' B',
+            'Délka: '+(s.durationSeconds??'n/a')+' s',
+            'Rozlišení: '+(s.width??'n/a')+' × '+(s.height??'n/a'),
+            'Kodek: '+(s.codec??'n/a'),
+            'Pixel format: '+(s.pixelFormat??'n/a'),
+            'Placená generace: NE · 0 USD',
+            'Shopify import / publikování: NE'
+          ].join('\n'));
+          console.log('[telegram] TEST_VIDEO_SUCCESS '+JSON.stringify(s));
+        } catch(error) {
+          console.warn('[telegram] TEST_VIDEO_FAILED '+String(error?.message||'FAILED'));
+          await send(chatId,'Lokální testovací video selhalo: '+String(error?.message||'TEST_VIDEO_FAILED'));
+        } finally {
+          testVideoRunning=false;
+        }
         return;
       }
       if(command==='/status'||command==='/report') {
