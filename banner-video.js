@@ -70,7 +70,9 @@ async function createLocalTestVideo({
 }={}) {
   const dir=await fs.mkdtemp(path.join(os.tmpdir(),'homestro-video-test-'));
   try {
-    await fs.access(dir,fs.constants.W_OK);
+    const writeProbe=path.join(dir,'.write-test');
+    await fs.writeFile(writeProbe,'ok',{flag:'wx'});
+    await fs.unlink(writeProbe);
     const variants=[];
     for(let i=0;i<6;i++){
       const imagePath=path.join(dir,'local-scene-'+(i+1)+'.png');
