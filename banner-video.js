@@ -30,19 +30,19 @@ async function createBannerVideo({variants, ffmpegPath=process.env.FFMPEG_PATH||
       // blurred, full-bleed copy fills the 9:16 canvas behind it.
       filters.push(
         '['+i+':v]split=2[bgsrc'+i+'][fgsrc'+i+'];'+
-        '[bgsrc'+i+']scale=1080:1920:force_original_aspect_ratio=increase,'+
-        'crop=1080:1920,boxblur=32:16,eq=brightness=-0.28[bg'+i+'];'+
+        '[bgsrc'+i+']scale=540:960:force_original_aspect_ratio=increase,'+
+        'crop=540:960,boxblur=16:8,scale=1080:1920,eq=brightness=-0.28[bg'+i+'];'+
         '[fgsrc'+i+']scale=1000:1780:force_original_aspect_ratio=decrease[fg'+i+'];'+
         '[bg'+i+'][fg'+i+']overlay=(W-w)/2:(H-h)/2,'+
         'zoompan=z=\'min(zoom+0.0007,1.08)\':d=1:s='+WIDTH+'x'+HEIGHT+':fps='+FPS+
-        ',setsar=1,settb=AVTB,setpts=PTS-STARTPTS,format=yuv420p[v'+i+']'
+        ',setsar=1,fps=30,format=yuv420p[v'+i+']'
       );
     }
     let previous='v0';
     for(let i=1;i<6;i++){
       const next='xf'+i;
       const offset=(2.8-0.35)*i;
-      filters.push('['+previous+'][v'+i+']xfade=transition=fade:duration=0.35:offset='+offset.toFixed(2)+'['+next+']');
+      filters.push('['+previous+'][v'+i+']xfade=transition=fade:duration=0.35:offset='+offset.toFixed(2)+',fps=30['+next+']');
       previous=next;
     }
     filters.push('['+previous+']trim=duration='+DURATION+',setpts=PTS-STARTPTS,format=yuv420p[outv]');
