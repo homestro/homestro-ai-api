@@ -28,7 +28,7 @@ test('untrusted media and product destinations are rejected',()=>{
   const pin=job();pin.channel='pinterest';pin.payload.format='image';pin.payload.videoURL=null;pin.payload.imageURLs=[`${origin}/marketing-assets/${'c'.repeat(64)}.jpg`];pin.payload.boardId='123';pin.payload.productURL='https://other.example/product';
   assert.throws(()=>api.buildRequest(pin),{code:'INVALID_PRODUCT_URL'});
 });
-test('TikTok inbox delivery is never reported as public publication',()=>{
+test('TikTok native photo posts build a public photo payload without video-only duet controls',()=>{\n  const api=new ZernioOrganic(cfg),j=job();\n  j.payload.format='image';j.payload.videoURL=null;\n  j.payload.imageURLs=[origin+'/marketing-assets/'+ 'c'.repeat(64)+'.jpg'];\n  delete j.payload.tiktokSettings.allow_duet;delete j.payload.tiktokSettings.allow_stitch;\n  const body=api.buildRequest(j);\n  assert.equal(body.mediaItems[0].type,'image');\n  assert.equal(body.tiktokSettings.media_type,'photo');\n  assert.equal(body.tiktokSettings.privacy_level,'PUBLIC_TO_EVERYONE');\n  assert.equal(body.tiktokSettings.allow_comment,false);\n  assert.equal(body.tiktokSettings.express_consent_given,true);\n});\n\ntest('TikTok inbox delivery is never reported as public publication',()=>{
   const api=new ZernioOrganic(cfg);
   const state=api.publicationState({platforms:[{platform:'tiktok',accountId:id,status:'published',platformSpecificData:{isDraft:true},platformPostUrl:'https://www.tiktok.com/@homestro/video/123'}]},'tiktok');
   assert.equal(state.status,'draft_delivered');assert.equal(state.permalink,null);
