@@ -1975,7 +1975,7 @@ async function publishTikTokVideo({videoUrl,caption,env=process.env}){
  if(toggles.allow_comment?.enabled===false)return {published:false,blocker:'TIKTOK_COMMENTS_DISABLED_BY_CREATOR'};
  const parsed=new URL(videoUrl);
  const expectedHost=new URL(String(env.JARVIS_PUBLIC_ORIGIN||'https://homestro-ai-api-fixed-current-production.up.railway.app')).hostname;
- if(parsed.protocol!=='https:'||parsed.hostname!==expectedHost||!/^\\/marketing-assets\\/[a-f0-9]{64}\\.mp4$/.test(parsed.pathname))return {published:false,blocker:'TIKTOK_VIDEO_URL_NOT_TRUSTED'};
+ if(parsed.protocol!=='https:'||parsed.hostname!==expectedHost||!/^\/marketing-assets\/[a-f0-9]{64}\.mp4$/.test(parsed.pathname))return {published:false,blocker:'TIKTOK_VIDEO_URL_NOT_TRUSTED'};
  const videoResponse=await fetch(videoUrl,{headers:{Accept:'video/mp4'},signal:AbortSignal.timeout(30000)});
  if(!videoResponse.ok||!String(videoResponse.headers.get('content-type')||'').toLowerCase().startsWith('video/mp4'))return {published:false,blocker:'TIKTOK_VIDEO_ASSET_HTTP_OR_MIME_INVALID'};
  const bytes=Buffer.from(await videoResponse.arrayBuffer());
