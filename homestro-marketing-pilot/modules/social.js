@@ -46,11 +46,10 @@ export function prepareSocial(p,channel,cfg) {
     try{const u=new URL(value);return u.origin===cfg.publicOrigin&&!u.search&&!u.hash&&/^\/marketing-assets\/[a-f0-9]{64}\.mp4$/.test(u.pathname);}catch{return false;}
   };
   // Missing or non-public MP4s fall back to a Shopify CDN image, validated by
-  // ensureAssets before provider submission. TikTok continues to require video.
+  // ensureAssets before provider submission. TikTok supports photo and video posts.
   if(!asset||asset.previewOnly||(asset.format==='reels'&&!validPublicReel(asset.videoURL)))
     asset=productImageFallback(p,cfg);
   if(!asset)fail('SOCIAL_SOURCE_NOT_READY');
-  if(channel==='tiktok'&&asset.format!=='reels')fail('TIKTOK_VIDEO_REQUIRED');
   const localized={...p.localized,hook:germanHook(p.localized,'')};
   const result=compilePost({...p,localized},channel,asset,cfg);
   result.title=result.title.slice(0,channel==='pinterest'?100:result.format==='reels'?150:90);
@@ -132,6 +131,10 @@ export class SocialCoordinator {
         await this.pool.query(`UPDATE marketing_social_posts SET status='superseded',updated_at=now()
           WHERE product_id=$1 AND channel=$2 AND revision<>$3 AND status IN ('draft_queued','approved')
           AND COALESCE(payload->>'importedMedia','false')<>'true'`,[p.id,channel,revision]);
+        // Re-enable only local TikTok photo drafts rejected by the former video-only guard.
+        if(channel==='tiktok')await this.pool.query(`UPDATE marketing_social_posts SET status='draft_queued',error_code=NULL,updated_at=now()
+          WHERE product_id=$1 AND channel='tiktok' AND revision=$2 AND status='rejected'
+            AND error_code='TIKTOK_VIDEO_REQUIRED' AND remote='{}'::jsonb`,[p.id,revision]);
         const r=await this.pool.query(`INSERT INTO marketing_social_posts(id,product_id,channel,revision,payload,status)
           SELECT $1,$2,$3,$4,$5,'draft_queued' WHERE NOT EXISTS (
             SELECT 1 FROM marketing_social_posts WHERE product_id=$2 AND channel=$3
@@ -227,12 +230,6 @@ export class SocialCoordinator {
       // A crash after submission must never make the job eligible for another write.
       await client.query(`UPDATE marketing_social_posts SET status='recovery_required',error_code='SOCIAL_INTERRUPTED'
         WHERE status='publishing'`);
-      // Retire old image-only TikTok drafts before the publisher can submit them.
-      const photoDrafts=await client.query(`UPDATE marketing_social_posts SET status='rejected',
-        error_code='TIKTOK_VIDEO_REQUIRED',updated_at=now()
-        WHERE channel='tiktok' AND status IN ('draft_queued','approved')
-          AND COALESCE(payload->>'format','')<>'reels' AND remote='{}'::jsonb RETURNING id`);
-      if(photoDrafts.rowCount)log('TIKTOK_PHOTO_DRAFTS_BLOCKED',{count:photoDrafts.rowCount});
       const pending=(await client.query(`SELECT * FROM marketing_social_posts WHERE status IN
         ('remote_pending','recovery_required') AND remote ? 'providerPostId' ORDER BY updated_at LIMIT 20`)).rows;
       for(const job of pending){
