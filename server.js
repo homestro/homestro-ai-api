@@ -1938,7 +1938,7 @@ async function createExistingProductVideo({product}){
  const variants=[];
  for(let i=0;i<urls.length;i++){
   const parsed=new URL(urls[i]);
-  if(parsed.protocol!=='https:'||!/(^|\\.)shopifycdn\\.net$|(^|\\.)cdn\\.shopify\\.com$/.test(parsed.hostname))throw new Error('SHOPIFY_IMAGE_URL_NOT_TRUSTED');
+  if(parsed.protocol!=='https:'||!/(^|\.)shopifycdn\.net$|(^|\.)cdn\.shopify\.com$/.test(parsed.hostname))throw new Error('SHOPIFY_IMAGE_URL_NOT_TRUSTED');
   const response=await fetch(parsed.href,{signal:AbortSignal.timeout(20000),headers:{Accept:'image/*'}});
   if(!response.ok)throw new Error('SHOPIFY_IMAGE_DOWNLOAD_HTTP_'+response.status);
   const type=String(response.headers.get('content-type')||'').split(';')[0].trim().toLowerCase();
@@ -1953,7 +1953,7 @@ async function createExistingProductVideo({product}){
  await fs.mkdir(marketingAssetDir,{recursive:true});
  const file=path.join(marketingAssetDir,digest+'.mp4');
  try{await fs.writeFile(file,video,{flag:'wx'});}catch(error){if(error.code!=='EEXIST')throw error;}
- const origin=String(process.env.JARVIS_PUBLIC_ORIGIN||'https://homestro-ai-api-fixed-current-production.up.railway.app').replace(/\\/$/,'');
+ const origin=String(process.env.JARVIS_PUBLIC_ORIGIN||'https://homestro-ai-api-fixed-current-production.up.railway.app').replace(/\/$/,'');
  return {videoUrl:origin+'/marketing-assets/'+digest+'.mp4',imageCount:variants.length,source:'Shopify product media · '+current.id,sha256:digest};
 }
 async function publishExistingProductVideo({videoUrl,caption}){
