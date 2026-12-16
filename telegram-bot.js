@@ -400,13 +400,15 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,searchPr
       // Product names and marketing requests are handled before generic chat.
       if(!command.startsWith('/')) {
         const lang=isCzech(text)?'cs':(/[äöüß]/i.test(text)||/\b(?:hallo|guten|danke|mach|bitte|erstelle|werbung|marketing|produkt|für|fuer)\b/i.test(text)?'de':'cs');
-        const marketingIntent=/\b(?:marketing|werbung|werbeanzeige|werbefoto|reklam(?:a|u|ni|ní)|plak(?:at|át)|poster|banner|foto|fotky|bilder?|obrazek|obrázek|facebook|instagram|reklamu)\b/i.test(text);
+        const marketingIntent=/\b(?:marketing|werbung|werbeanzeige|werbefoto|reklam(?:a|u|ni|ní)|plak(?:at|át)|poster|banner|foto|fotky|bilder?|obrazek|obrázek|facebook|instagram|tiktok|video|reel|reels|zveřejni|zverejni|publikuj|postni|nahraj|publish|post|veröffentliche|veroeffentliche|reklamu)\b/i.test(text);
         const shortProductQuery=text.length<=90&&!/[?!.]{1,}/.test(text)&&!/\b(?:ahoj|čau|cau|dobrý den|dobry den|děkuji|dekuji|díky|diky|prosím|prosim|hello|hi|hallo|guten morgen|guten tag|danke|wie geht|co je|jak se)\b/i.test(text);
         if(marketingIntent||shortProductQuery) {
           let productQuery=text;
           if(marketingIntent) {
+            const approvedRazerMatch=text.match(/\b(?:razer|erazer)\s*xp6\b/i);
+            if(approvedRazerMatch)productQuery=approvedRazerMatch[0];
             const afterPreposition=text.match(/\b(?:für|fuer|auf|for|von|of|na|pro|o|on|s|se)\s+(.+)$/i);
-            if(afterPreposition)productQuery=afterPreposition[1].trim();
+            if(afterPreposition&&!approvedRazerMatch)productQuery=afterPreposition[1].trim();
             else productQuery=text.replace(/^.*?\b(?:marketing|werbung|werbeanzeige|werbefoto|reklam(?:a|u|ni|ní)|plak(?:at|át)|poster|banner|foto|fotky|bilder?|obrazek|obrázek|facebook|instagram|reklamu)\b/i,'').trim();
             productQuery=productQuery.replace(/\b(?:produkt(?:u|em)?|na|pro|für|fuer)\b/gi,' ').replace(/^[\s:,-]+|[\s?!.,]+$/g,'').trim();
           }
