@@ -179,7 +179,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,searchPr
   };
   const isCzech=message=>/[ěščřžýáíéůúďťň]/i.test(message)||/\b(?:udělej|prosím|chci|vytvoř|plakát|reklamu|fotky|produkt|můžeš|jak|co|potřebuji)\b/i.test(message);
   const startRazerExistingMediaCampaign=async(chatId,product,lang='cs')=>{
-    if(!/\\b(?:razer|erazer)\\b.*\\bxp6\\b|\\bxp6\\b.*\\b(?:razer|erazer)\\b/i.test(String(product?.title||''))){
+    if(!/\b(?:razer|erazer)\b.*\bxp6\b|\bxp6\b.*\b(?:razer|erazer)\b/i.test(String(product?.title||''))){
       await send(chatId,'Automatická video-publikace je povolena pouze pro ověřený produkt Erazer XP6.'); return;
     }
     if(typeof createExistingProductVideo!=='function'||typeof publishExistingProductVideo!=='function'){
@@ -392,7 +392,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,searchPr
         await generateApprovedBanner(chatId,id,item);
         return;
       }
-      const excludedProduct=/magni\\s*self|seifenblasenpistole|headless\\s*haunt|color\\s*swipe|haarkreide/i.test(text);
+      const excludedProduct=/magni\s*self|seifenblasenpistole|headless\s*haunt|color\s*swipe|haarkreide/i.test(text);
       if(excludedProduct){
         await send(chatId,'Tento produkt je mimo aktuální marketingový rozsah. Nebudu pro něj vytvářet ani publikovat žádné fotografie nebo videa.');
         return;
@@ -437,8 +437,8 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,searchPr
               }
             }
             if(product){
-              const isRazer=/\\b(?:razer|erazer)\\b.*\\bxp6\\b|\\bxp6\\b.*\\b(?:razer|erazer)\\b/i.test(String(product.title||''));
-              const publishIntent=/\\b(?:zveřejni|zverejni|publikuj|postni|nahraj|video|reel|reels|facebook|tiktok|instagram|publish|post|veröffentliche|veroeffentliche)\\b/i.test(text);
+              const isRazer=/\b(?:razer|erazer)\b.*\bxp6\b|\bxp6\b.*\b(?:razer|erazer)\b/i.test(String(product.title||''));
+              const publishIntent=/\b(?:zveřejni|zverejni|publikuj|postni|nahraj|video|reel|reels|facebook|tiktok|instagram|publish|post|veröffentliche|veroeffentliche)\b/i.test(text);
               if(isRazer&&publishIntent){await startRazerExistingMediaCampaign(chatId,product,lang);return;}
               if(isRazer){await send(chatId,'Produkt '+product.title+' je nalezen. Použiji pouze jeho existující Shopify fotografie. Pro spuštění videa a zveřejnění napiš: „Zveřejni Erazer XP6 na Facebooku a TikToku.“');return;}
               await send(chatId,'Produkt '+product.title+' je nalezen. Automatické generování kreativ je vypnuté mimo výslovně schválený produkt Erazer XP6.');return;
