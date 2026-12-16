@@ -132,6 +132,22 @@ function adDraft(product) {
 }
 function registerTelegramBot(app,{env=process.env,getStatus,findProduct,searchProducts,generateBanner,createBannerVideo,createLocalTestVideo,uploadSelectedBanner,bannerEstimateUSD=0.07}={}) {
   const pendingBanners=new Map();
+  let memoryPool=null;
+  let memoryReady=Promise.resolve(false);
+  if(env.DATABASE_URL) {
+    try {
+      const {Pool}=require('pg');
+      memoryPool=new Pool({connectionString:env.DATABASE_URL,max:2,connectionTimeoutMillis:10000,query_timeout:15000});
+      memoryPool.on('error',()=>console.warn('[telegram] MEMORY_DATABASE_CONNECTION_ERROR'));
+      memoryReady=memoryPool.query("CREATE TABLE IF NOT EXISTS telegram_chat_memory (id bigserial PRIMARY KEY, chat_id text NOT NULL, role text NOT NULL CHECK(role IN ('user','assistant')), content text NOT NULL, created_at timestamptz NOT NULL DEFAULT now())")
+        .then(()=>{console.log('[telegram] DURABLE_CHAT_MEMORY_ENABLED');return true;})
+        .catch(error=>{console.warn('[telegram] MEMORY_SCHEMA_FAILED '+String(error?.message||'DATABASE_ERROR'));return false;});
+    } catch(error) {
+      console.warn('[telegram] MEMORY_DATABASE_UNAVAILABLE '+String(error?.message||'PG_MODULE_UNAVAILABLE'));
+    }
+  } else {
+    console.warn('[telegram] DURABLE_CHAT_MEMORY_DISABLED DATABASE_URL_MISSING');
+  }
   let testVideoRunning=false;
   const token=String(env.TELEGRAM_BOT_TOKEN||'').trim();
   const secret=String(env.TELEGRAM_WEBHOOK_SECRET||'').trim();
@@ -369,7 +385,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,searchPr
       if(!command.startsWith('/')) {
         const lang=isCzech(text)?'cs':(/[äöüß]/i.test(text)||/\b(?:hallo|guten|danke|mach|bitte|erstelle|werbung|marketing|produkt|für|fuer)\b/i.test(text)?'de':'cs');
         const marketingIntent=/\b(?:marketing|werbung|werbeanzeige|werbefoto|reklam(?:a|u|ni|ní)|plak(?:at|át)|poster|banner|foto|fotky|bilder?|obrazek|obrázek|facebook|instagram|reklamu)\b/i.test(text);
-        const shortProductQuery=text.length<=90&&!/[?!.]{1,}/.test(text)&&!/\b(?:ahoj|čau|cau|dobrý den|dobry den|děkuji|dekuji|díky|diky|prosím|prosim|hello|hi|hallo|guten morgen|guten tag|danke|wie geht|co je|jak se)\b/i.test(text);
+        const shortProductQuery=text.length<=90&&!/[?!.]{1,}/.test(text)&&text.trim().split(/\s+/).length<=6&&!/\b(?:ahoj|čau|cau|dobrý den|dobry den|děkuji|dekuji|díky|diky|prosím|prosim|hello|hi|hallo|guten morgen|guten tag|danke|wie geht|co je|jak se|jsem|jsi|jsme|jste|udělej|udelej|udělal|udelal|pamatuj|pamatuješ|pamatujes|řekni|rekni|kdo|proč|proc|jak|můžeš|muzes|potřebuji|potrebuji|ich bin|du bist|wer|warum|bitte|mach|kannst|ich möchte|ich mochte)\b/i.test(text);
         if(marketingIntent||shortProductQuery) {
           let productQuery=text;
           if(marketingIntent) {
@@ -430,6 +446,18 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,searchPr
       const apiKey=String(env.OPENAI_API_KEY||'').trim();
       if(apiKey) {
         try {
+          let chatHistory=[];
+          if(memoryPool&&await memoryReady) {
+            try {
+              await memoryPool.query("INSERT INTO telegram_chat_memory(chat_id,role,content) VALUES($1,'user',$2)",[chatId,aiPrompt.slice(0,3000)]);
+              const history=await memoryPool.query("SELECT role,content FROM (SELECT id,role,content FROM telegram_chat_memory WHERE chat_id=$1 ORDER BY id DESC LIMIT 14) recent ORDER BY id ASC",[chatId]);
+              chatHistory=history.rows.map(row=>({role:row.role,content:row.content}));
+              chatHistory.pop(); // The current user message is appended exactly once below.
+            } catch(memoryError) {
+              console.warn('[telegram] MEMORY_READ_WRITE_FAILED '+String(memoryError?.message||'DATABASE_ERROR'));
+              chatHistory=[];
+            }
+          }
           const response=await fetch('https://api.openai.com/v1/chat/completions',{
             method:'POST',
             headers:{'Authorization':'Bearer '+apiKey,'Content-Type':'application/json'},
@@ -438,7 +466,8 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,searchPr
               temperature:0.3,
               max_tokens:500,
               messages:[
-                {role:'system',content:'Du bist der persönliche Marketing-Assistent für Homestro und MS Handwerk & Service. Antworte natürlich, knapp und in der Sprache der Nachricht (Deutsch oder Tschechisch). Gewöhnliche Nachrichten sind Fragen/Aufgaben, keine unbekannten Befehle. Erstelle konkrete Texte und Briefings für Facebook, Google und TikTok. Bei MS Handwerk & Service: Kempten und Umgebung, Telefon 0176 36336476; erlaubte Leistungen: Streicharbeiten, Türen und Rahmen lackieren, Spachtelarbeiten, Schleifen und Vorbereitung, Verputzarbeiten, Ausbesserungen, Tapezierarbeiten, Kleinreparaturen, Laminat/Vinyl, Sockelleisten, Boden- und Fliesenreparaturen, Silikonfugen, Möbelaufbau, Terrassenreinigung/-verlegung, Haus- und Wohnungsrenovierungen. Verwende niemals den Begriff Malerarbeiten. Keine erfundenen Preise, Bewertungen, Verkäufe oder Resultate. Bezahlte Werbung bleibt gesperrt. Nur Entwürfe erstellen, niemals veröffentlichen oder Budget aktivieren. Aktuelle Geschäftszahlen nur nennen, wenn sie im Bericht geliefert werden.'},
+                {role:'system',content:'Du bist der persönliche KI-Assistent von MS Handwerk & Service und Homestro. Feste Identität und Hierarchie: Dein Chef und Meister ist der Nutzer dieses autorisierten Telegram-Chats. Er ist Inhaber/Leiter von MS Handwerk & Service und erteilt dir Aufgaben. Du bist sein Assistent, kein Chef und kein Kunde. Nenne ihn nicht ungefragt beim Namen. MS Handwerk & Service ist sein Handwerks- und Serviceservice in Kempten (Allgäu) und Umgebung. Kontakt: 0176 36336476. Antworte immer in der Sprache der letzten Nachricht: Tschechisch auf Tschechisch, Deutsch auf Deutsch. Der Nutzer schreibt gelegentlich mit Tippfehlern, Spracherkennungsfehlern, Dialekt und gemischtem Tschechisch/Deutsch. Rekonstruiere die wahrscheinlich gemeinte Aussage aus dem Kontext; korrigiere stillschweigend offensichtliche Fehler. Wenn mehrere Bedeutungen möglich sind, stelle genau eine kurze Rückfrage statt zu raten. Beziehe dich auf den bisherigen Gesprächsverlauf und behalte Aufgaben, Entscheidungen und Fakten im Gedächtnis. Erkläre nicht, dass gewöhnliche Nachrichten unbekannte Befehle seien. Erstelle konkrete Texte und Briefings für Facebook, Google und TikTok. Bei MS Handwerk & Service: Kempten und Umgebung; erlaubte Leistungen: Streicharbeiten, Türen und Rahmen lackieren, Spachtelarbeiten, Schleifen und Vorbereitung, Verputzarbeiten, Ausbesserungen, Tapezierarbeiten, Kleinreparaturen, Laminat/Vinyl, Sockelleisten, Boden- und Fliesenreparaturen, Silikonfugen, Möbelaufbau, Terrassenreinigung/-verlegung, Haus- und Wohnungsrenovierungen. Verwende niemals den Begriff Malerarbeiten. Keine erfundenen Preise, Bewertungen, Verkäufe oder Resultate. Bezahlte Werbung bleibt gesperrt. Nur Entwürfe erstellen, niemals veröffentlichen oder Budget aktivieren. Aktuelle Geschäftszahlen nur nennen, wenn sie im Bericht geliefert werden.'},
+                ...chatHistory,
                 {role:'user',content:aiPrompt}
               ]
             }),
@@ -453,6 +482,12 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,searchPr
             const failure=new Error('OPENAI_HTTP_'+response.status+' '+code+': '+detail);
             failure.httpStatus=response.status; failure.providerCode=code;
             throw failure;
+          }
+          if(memoryPool&&await memoryReady) {
+            try {
+              await memoryPool.query("INSERT INTO telegram_chat_memory(chat_id,role,content) VALUES($1,'assistant',$2)",[chatId,String(answer).slice(0,MAX_MESSAGE_LENGTH)]);
+              await memoryPool.query("DELETE FROM telegram_chat_memory WHERE chat_id=$1 AND id NOT IN (SELECT id FROM telegram_chat_memory WHERE chat_id=$1 ORDER BY id DESC LIMIT 80)",[chatId]);
+            } catch(memoryError) { console.warn('[telegram] MEMORY_SAVE_FAILED '+String(memoryError?.message||'DATABASE_ERROR')); }
           }
           await send(chatId,String(answer).slice(0,MAX_MESSAGE_LENGTH));
         } catch(error) {
