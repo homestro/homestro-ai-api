@@ -62,8 +62,9 @@ test('actual queue receipt covers eligible native drafts, restart replay creates
   // Fresh snapshot intentionally has no localized field; reviewed stored revision supplies it.
   const coordinator=new ImportedMediaCoordinator({pool,cfg,social,fresh:async()=>({...product,localized:undefined})});
   const receipt=await coordinator.receive(metadata(bytes),bytes);
-  assert.equal(receipt.posts.length,3);assert.equal(pool.posts.size,3);assert.equal(receipt.publication_confirmed,false);
+  assert.equal(receipt.posts.length,4);assert.equal(pool.posts.size,4);assert.equal(receipt.publication_confirmed,false);
   for(const row of pool.posts.values()){assert.equal(row.status,'draft_queued');assert.equal(row.payload.requiresVisualReview,true);}
+  assert.ok([...pool.posts.values()].some(row=>row.channel==='tiktok'&&row.payload.format==='image'));
   const replay=await new ImportedMediaCoordinator({pool,cfg,social,fresh:async()=>{throw Error('Replay must not recreate');}}).receive(metadata(bytes),bytes);
   assert.equal(replay.idempotentReplay,true);assert.deepEqual(replay.posts,receipt.posts);assert.equal(pool.posts.size,3);
   assert.equal(pool.sql.some(q=>/supersed|approved_by/.test(q)),false);
