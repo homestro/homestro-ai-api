@@ -5,10 +5,12 @@ const fs=require('node:fs');
 const source=fs.readFileSync(require.resolve('../banner-video'),'utf8');
 test('local ffmpeg encoder makes a vertical 1080x1920 15-second Ken Burns video with crossfades',()=>{
  assert.match(source,/scale=1000:1780:force_original_aspect_ratio=decrease/);
- assert.match(source,/scale=1080:1920:force_original_aspect_ratio=increase/);
- assert.match(source,/boxblur=32:16/);
+ assert.match(source,/scale=540:960:force_original_aspect_ratio=increase/);
+ assert.match(source,/boxblur=16:8/);
  assert.match(source,/overlay=\(W-w\)\/2:\(H-h\)\/2/);
+ assert.match(source,/scale=1080:1920/);
  assert.match(source,/zoompan/);
+ assert.match(source,/offset=\x27\+offset\.toFixed\(2\)\+\x27,fps=30/);
  assert.match(source,/xfade=transition=fade:duration=0\.35/);
  assert.match(source,/trim=duration=15/);
  assert.match(source,/libx264/);
