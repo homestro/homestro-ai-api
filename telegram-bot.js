@@ -337,7 +337,19 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,searchPr
             'Rozlišení: '+(s.width??'n/a')+' × '+(s.height??'n/a'),
             'Kodek: '+(s.codec??'n/a'),
             'Pixel format: '+(s.pixelFormat??'n/a'),
-            'Placená generace: NE · 0 
+            'Placená generace: NE · 0 USD',
+            'Shopify import / publikování: NE'
+          ].join('\\n'));
+          console.log('[telegram] TEST_VIDEO_SUCCESS '+JSON.stringify(s));
+        } catch(error) {
+          console.warn('[telegram] TEST_VIDEO_FAILED '+String(error?.message||'FAILED'));
+          await send(chatId,'Lokální testovací video selhalo: '+String(error?.message||'TEST_VIDEO_FAILED'));
+        } finally {
+          testVideoRunning=false;
+        }
+        return;
+      }
+      if(command==='/status'||command==='/report') {
         const status=await getStatus?.()||{};
         await send(chatId,statusText(status));
         return;
