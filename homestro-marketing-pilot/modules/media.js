@@ -2,6 +2,7 @@ import {assertOpenAiHealth,recordOpenAiFailure} from './openai-health.js';
 import {storyAss} from './video-story.js';
 import {mkdir,mkdtemp,readFile,writeFile,rename,rm,stat,readdir} from 'node:fs/promises';
 import {join} from 'node:path';
+import {tmpdir} from 'node:os';
 import {spawn} from 'node:child_process';
 import {hash,fail,log,codeOf} from './core.js';
 
@@ -433,4 +434,37 @@ export class MediaRenderer {
     return {format:urls.length>1?'carousel':'image',videoURL:null,imageURLs:urls};
   }
   url(key){return `${this.cfg.publicOrigin}/marketing-assets/${key}.mp4`;}
+}
+
+export async function runPilotFfmpegSmokeTest() {
+  const root=await mkdtemp(join(tmpdir(),'homestro-pilot-ffmpeg-smoke-'));
+  const dataDir=join(root,'data');
+  try {
+    await mkdir(join(dataDir,'assets'),{recursive:true});
+    const probeFile=join(root,'fixture.mp4');
+    await run('/usr/bin/ffmpeg',['-hide_banner','-loglevel','error','-y','-f','lavfi','-i',
+      'color=c=black:s=640x360:r=30','-t','15','-an','-threads','1','-c:v','libx264',
+      '-pix_fmt','yuv420p',probeFile],60000,root);
+    const fixture=await readFile(probeFile);
+    const renderer=new MediaRenderer({dataDir,publicOrigin:'https://homestro.de',
+      mediaHosts:['fixture.homestro.invalid'],
+      fetchImpl:async()=>new Response(fixture,{status:200,headers:{'content-type':'video/mp4','content-length':String(fixture.length)}})});
+    const product={id:'ffmpeg-smoke-fixture',revision:'smoke-v1',title:'FFmpeg smoke fixture',
+      media:[{mediaContentType:'VIDEO',status:'READY',
+        originalSource:{url:'https://fixture.homestro.invalid/source.mp4',mimeType:'video/mp4',format:'mp4'}}]};
+    const rendered=await renderer.render(product);
+    if(rendered.format!=='reels'||rendered.source!=='shopify-video'||!rendered.videoURL)
+      fail('FFMPEG_SMOKE_RENDER_NOT_REUSED');
+    const output=join(dataDir,'assets',new URL(rendered.videoURL).pathname.split('/').pop());
+    const spec=await assertMetaReelSpec(output);
+    const metadata=JSON.parse(await run('/usr/bin/ffprobe',['-v','error','-show_format','-of','json',output]));
+    const duration=Number(metadata.format?.duration);
+    if(!Number.isFinite(duration)||Math.abs(duration-15)>0.15)fail('FFMPEG_SMOKE_DURATION_INVALID');
+    log('FFMPEG_SMOKE_TEST_SUCCESS',{renderer:'MediaRenderer.renderExistingVideo',durationSeconds:duration,
+      bytes:spec.size,width:spec.width,height:spec.height,videoCodec:'h264',pixelFormat:spec.pixelFormat,
+      audioCodec:spec.audioCodec,paidGeneration:false,imported:false,published:false});
+    return {status:'success',durationSeconds:duration,bytes:spec.size};
+  } finally {
+    await rm(root,{recursive:true,force:true});
+  }
 }
