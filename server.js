@@ -1957,31 +1957,43 @@ async function createExistingProductVideo({product}){
  return {videoUrl:origin+'/marketing-assets/'+digest+'.mp4',imageCount:variants.length,source:'Shopify product media · '+current.id,sha256:digest};
 }
 async function publishTikTokVideo({videoUrl,caption,env=process.env}){
- const token=String(env.TIKTOK_ACCESS_TOKEN||'').trim();
- if(!token)return {published:false,blocker:'TIKTOK_ACCESS_TOKEN_MISSING'};
+ const apiKey=String(env.ZERNIO_API_KEY||'').trim();
+ const accountId=String(env.ZERNIO_TIKTOK_ACCOUNT_ID||'').trim();
+ if(!apiKey||!accountId)return {published:false,blocker:'ZERNIO_TIKTOK_CONFIGURATION_MISSING'};
+ const headers={Authorization:'Bearer '+apiKey,'Content-Type':'application/json'};
+ const base='https://zernio.com/api';
+ const request=async(path,options={})=>{
+  const response=await fetch(base+path,{...options,signal:AbortSignal.timeout(options.timeout||60000)});
+  const data=await response.json().catch(()=>({}));
+  if(!response.ok)throw new Error('ZERNIO_'+response.status+'_'+String(data.error||data.message||data.code||'API_ERROR').slice(0,120));
+  return data;
+ };
+ const creator=await request('/v1/accounts/'+encodeURIComponent(accountId)+'/tiktok/creator-info?mediaType=video',{headers:{Authorization:'Bearer '+apiKey}});
+ const privacy=(creator.privacyLevels||[]).map(x=>x.value);
+ if(!privacy.includes('PUBLIC_TO_EVERYONE'))return {published:false,blocker:'TIKTOK_PUBLIC_PRIVACY_NOT_ALLOWED'};
+ const toggles=creator.postingLimits?.interactionSettings||{};
+ if(toggles.allow_comment?.enabled===false||toggles.allow_duet?.enabled===false||toggles.allow_stitch?.enabled===false)return {published:false,blocker:'TIKTOK_APPROVED_INTERACTION_SETTINGS_NOT_SUPPORTED_BY_CREATOR'};
  const parsed=new URL(videoUrl);
  const expectedHost=new URL(String(env.JARVIS_PUBLIC_ORIGIN||'https://homestro-ai-api-fixed-current-production.up.railway.app')).hostname;
  if(parsed.protocol!=='https:'||parsed.hostname!==expectedHost||!/^\\/marketing-assets\\/[a-f0-9]{64}\\.mp4$/.test(parsed.pathname))return {published:false,blocker:'TIKTOK_VIDEO_URL_NOT_TRUSTED'};
- const headers={Authorization:'Bearer '+token,'Content-Type':'application/json; charset=UTF-8'};
- const init=await fetch('https://open.tiktokapis.com/v2/post/publish/video/init/',{
-  method:'POST',headers,signal:AbortSignal.timeout(30000),
-  body:JSON.stringify({post_info:{title:String(caption||'').slice(0,2200),privacy_level:'PUBLIC_TO_EVERYONE',disable_comment:false,disable_duet:true,disable_stitch:true,video_cover_timestamp_ms:1000},source_info:{source:'PULL_FROM_URL',video_url:videoUrl}})
- });
- const initData=await init.json().catch(()=>({}));
- if(!init.ok||initData.error?.code!=='ok'||!initData.data?.publish_id)return {published:false,blocker:'TIKTOK_INIT_FAILED_'+(initData.error?.code||init.status)};
- const publishId=initData.data.publish_id;
- for(let attempt=0;attempt<24;attempt++){
-  if(attempt)await new Promise(resolve=>setTimeout(resolve,5000));
-  const status=await fetch('https://open.tiktokapis.com/v2/post/publish/status/fetch/',{
-   method:'POST',headers,signal:AbortSignal.timeout(20000),body:JSON.stringify({publish_id:publishId})
-  });
-  const data=await status.json().catch(()=>({}));
-  if(!status.ok||data.error?.code!=='ok')return {published:false,blocker:'TIKTOK_STATUS_FAILED_'+(data.error?.code||status.status),publishId};
-  const state=data.data?.status;
-  if(state==='PUBLISH_COMPLETE')return {published:true,id:data.data?.publicaly_available_post_id?.[0]||publishId,publishId,privacy:'PUBLIC_TO_EVERYONE',comments:true,duet:false,stitch:false};
-  if(['FAILED','PUBLISH_FAILED'].includes(state))return {published:false,blocker:'TIKTOK_PUBLISH_FAILED',publishId};
- }
- return {published:false,blocker:'TIKTOK_PUBLISH_PROCESSING_TIMEOUT',publishId};
+ const videoResponse=await fetch(videoUrl,{headers:{Accept:'video/mp4'},signal:AbortSignal.timeout(30000)});
+ if(!videoResponse.ok||!String(videoResponse.headers.get('content-type')||'').toLowerCase().startsWith('video/mp4'))return {published:false,blocker:'TIKTOK_VIDEO_ASSET_HTTP_OR_MIME_INVALID'};
+ const bytes=Buffer.from(await videoResponse.arrayBuffer());
+ if(bytes.length<10000||bytes.length>200*1024*1024)return {published:false,blocker:'TIKTOK_VIDEO_SIZE_OUT_OF_RANGE'};
+ const presign=await request('/v1/media/presign',{method:'POST',headers,body:JSON.stringify({filename:'homestro-erazer-xp6.mp4',contentType:'video/mp4',size:bytes.length,permanent:true})});
+ const upload=await fetch(presign.uploadUrl,{method:'PUT',headers:{'Content-Type':'video/mp4'},body:bytes,signal:AbortSignal.timeout(120000)});
+ if(!upload.ok)return {published:false,blocker:'ZERNIO_MEDIA_UPLOAD_HTTP_'+upload.status};
+ const created=await request('/v1/posts',{method:'POST',headers:{...headers,'Idempotency-Key':'homestro-erazer-xp6-'+crypto.createHash('sha256').update(bytes).digest('hex')},body:JSON.stringify({
+  content:String(caption||'Lenovo Erazer XP6 bei Homestro').slice(0,2200),
+  mediaItems:[{type:'video',url:presign.publicUrl}],
+  platforms:[{platform:'tiktok',accountId}],
+  tiktokSettings:{privacy_level:'PUBLIC_TO_EVERYONE',allow_comment:true,allow_duet:false,allow_stitch:false,content_preview_confirmed:true,express_consent_given:true,video_cover_timestamp_ms:1000},
+  publishNow:true
+ })});
+ const post=created.post||created.data?.post||created;
+ const platform=(post.platforms||created.platformResults||[]).find(x=>x.platform==='tiktok');
+ if(post.status==='published'&&platform?.status==='published')return {published:true,id:platform.platformPostId||platform.id||post._id,postId:post._id,permalink:platform.platformPostUrl||null,privacy:'PUBLIC_TO_EVERYONE',comments:true,duet:false,stitch:false};
+ return {published:false,blocker:'ZERNIO_TIKTOK_STATUS_'+String(platform?.status||post.status||'UNKNOWN').toUpperCase(),postId:post._id||null};
 }
 async function publishExistingProductVideo({videoUrl,caption}){
  if(String(process.env.PILOT_PUBLISH_ENABLED||'false').toLowerCase()!=='true')return {
