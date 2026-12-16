@@ -1972,7 +1972,7 @@ async function publishTikTokVideo({videoUrl,caption,env=process.env}){
  const privacy=(creator.privacyLevels||[]).map(x=>x.value);
  if(!privacy.includes('PUBLIC_TO_EVERYONE'))return {published:false,blocker:'TIKTOK_PUBLIC_PRIVACY_NOT_ALLOWED'};
  const toggles=creator.postingLimits?.interactionSettings||{};
- if(toggles.allow_comment?.enabled===false||toggles.allow_duet?.enabled===false||toggles.allow_stitch?.enabled===false)return {published:false,blocker:'TIKTOK_APPROVED_INTERACTION_SETTINGS_NOT_SUPPORTED_BY_CREATOR'};
+ if(toggles.allow_comment?.enabled===false)return {published:false,blocker:'TIKTOK_COMMENTS_DISABLED_BY_CREATOR'};
  const parsed=new URL(videoUrl);
  const expectedHost=new URL(String(env.JARVIS_PUBLIC_ORIGIN||'https://homestro-ai-api-fixed-current-production.up.railway.app')).hostname;
  if(parsed.protocol!=='https:'||parsed.hostname!==expectedHost||!/^\\/marketing-assets\\/[a-f0-9]{64}\\.mp4$/.test(parsed.pathname))return {published:false,blocker:'TIKTOK_VIDEO_URL_NOT_TRUSTED'};
