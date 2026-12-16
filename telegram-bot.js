@@ -130,7 +130,7 @@ function adDraft(product) {
     'Deutsche Werbetexte. Entwürfe – keine Anzeige und kein Budget wurde aktiviert.'
   ].join('\n');
 }
-function registerTelegramBot(app,{env=process.env,getStatus,findProduct,searchProducts,generateBanner,createBannerVideo,createLocalTestVideo,uploadSelectedBanner,bannerEstimateUSD=0.07}={}) {
+function registerTelegramBot(app,{env=process.env,getStatus,findProduct,searchProducts,generateBanner,createBannerVideo,createLocalTestVideo,uploadSelectedBanner,createExistingProductVideo,publishExistingProductVideo,bannerEstimateUSD=0.07}={}) {
   const pendingBanners=new Map();
   let testVideoRunning=false;
   const token=String(env.TELEGRAM_BOT_TOKEN||'').trim();
@@ -178,6 +178,25 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,searchPr
     }
   };
   const isCzech=message=>/[ěščřžýáíéůúďťň]/i.test(message)||/\b(?:udělej|prosím|chci|vytvoř|plakát|reklamu|fotky|produkt|můžeš|jak|co|potřebuji)\b/i.test(message);
+  const startRazerExistingMediaCampaign=async(chatId,product,lang='cs')=>{
+    if(!/\b(?:razer|erazer)\b.*\bxp6\b|\bxp6\b.*\b(?:razer|erazer)\b/i.test(String(product?.title||''))){
+      await send(chatId,'Automatická video-publikace je povolena pouze pro ověřený produkt Erazer XP6.'); return;
+    }
+    if(typeof createExistingProductVideo!=='function'||typeof publishExistingProductVideo!=='function'){
+      await send(chatId,'Publikační workflow pro existující Shopify fotografie není v tomto nasazení zapojen. Nebudu generovat nové obrázky.'); return;
+    }
+    await send(chatId,'Používám výhradně existující fotografie z Shopify. Žádné nové fotky ani placená AI generace. Sestavuji produktové video.');
+    try{
+      const asset=await createExistingProductVideo({product});
+      if(!asset?.videoUrl)throw new Error(asset?.blocker||'EXISTING_SHOPIFY_MEDIA_VIDEO_FAILED');
+      const caption='Lenovo Erazer XP6 bei Homestro – entdecke das Produkt und alle Details im Shop: '+(product.onlineStoreUrl||('https://homestro.de/products/'+product.handle));
+      const result=await publishExistingProductVideo({videoUrl:asset.videoUrl,caption,channels:['facebook','instagram','tiktok']});
+      await send(chatId,result.facebook?.published===true&&result.tiktok?.published===true?'ANO':'NE');
+    }catch(error){
+      console.warn('[telegram] RAZER_EXISTING_MEDIA_CAMPAIGN_FAILED '+String(error?.message||'FAILED'));
+      await send(chatId,'NE');
+    }
+  };
   const startBannerPreview=async(chatId,term,knownProduct=null,lang='cs')=>{
     if(typeof generateBanner!=='function'){await send(chatId,lang==='cs'?'Generování plakátů není v tomto nasazení dostupné.':'Die Banner-Erstellung ist in diesem Deployment nicht verfügbar.');return false;}
     const product=knownProduct||await findProduct?.(term);
@@ -365,16 +384,23 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,searchPr
         await generateApprovedBanner(chatId,id,item);
         return;
       }
+      const excludedProduct=/magni\s*self|seifenblasenpistole|headless\s*haunt|color\s*swipe|haarkreide/i.test(text);
+      if(excludedProduct){
+        await send(chatId,'Tento produkt je mimo aktuální marketingový rozsah. Nebudu pro něj vytvářet ani publikovat žádné fotografie nebo videa.');
+        return;
+      }
       // Product names and marketing requests are handled before generic chat.
       if(!command.startsWith('/')) {
         const lang=isCzech(text)?'cs':(/[äöüß]/i.test(text)||/\b(?:hallo|guten|danke|mach|bitte|erstelle|werbung|marketing|produkt|für|fuer)\b/i.test(text)?'de':'cs');
-        const marketingIntent=/\b(?:marketing|werbung|werbeanzeige|werbefoto|reklam(?:a|u|ni|ní)|plak(?:at|át)|poster|banner|foto|fotky|bilder?|obrazek|obrázek|facebook|instagram|reklamu)\b/i.test(text);
+        const marketingIntent=/\b(?:marketing|werbung|werbeanzeige|werbefoto|reklam(?:a|u|ni|ní)|plak(?:at|át)|poster|banner|foto|fotky|bilder?|obrazek|obrázek|facebook|instagram|tiktok|video|reel|reels|zveřejni|zverejni|publikuj|postni|nahraj|publish|post|veröffentliche|veroeffentliche|reklamu)\b/i.test(text);
         const shortProductQuery=text.length<=90&&!/[?!.]{1,}/.test(text)&&!/\b(?:ahoj|čau|cau|dobrý den|dobry den|děkuji|dekuji|díky|diky|prosím|prosim|hello|hi|hallo|guten morgen|guten tag|danke|wie geht|co je|jak se)\b/i.test(text);
         if(marketingIntent||shortProductQuery) {
           let productQuery=text;
           if(marketingIntent) {
+            const approvedRazerMatch=text.match(/\b(?:razer|erazer)\s*xp6\b/i);
+            if(approvedRazerMatch)productQuery=approvedRazerMatch[0];
             const afterPreposition=text.match(/\b(?:für|fuer|auf|for|von|of|na|pro|o|on|s|se)\s+(.+)$/i);
-            if(afterPreposition)productQuery=afterPreposition[1].trim();
+            if(afterPreposition&&!approvedRazerMatch)productQuery=afterPreposition[1].trim();
             else productQuery=text.replace(/^.*?\b(?:marketing|werbung|werbeanzeige|werbefoto|reklam(?:a|u|ni|ní)|plak(?:at|át)|poster|banner|foto|fotky|bilder?|obrazek|obrázek|facebook|instagram|reklamu)\b/i,'').trim();
             productQuery=productQuery.replace(/\b(?:produkt(?:u|em)?|na|pro|für|fuer)\b/gi,' ').replace(/^[\s:,-]+|[\s?!.,]+$/g,'').trim();
           }
@@ -404,7 +430,13 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,searchPr
                 if(marketingIntent||shortProductQuery)return;
               }
             }
-            if(product){await startBannerPreview(chatId,productQuery,product,lang);return;}
+            if(product){
+              const isRazer=/\b(?:razer|erazer)\b.*\bxp6\b|\bxp6\b.*\b(?:razer|erazer)\b/i.test(String(product.title||''));
+              const publishIntent=/\b(?:zveřejni|zverejni|publikuj|postni|nahraj|video|reel|reels|facebook|tiktok|instagram|publish|post|veröffentliche|veroeffentliche)\b/i.test(text);
+              if(isRazer&&publishIntent){await startRazerExistingMediaCampaign(chatId,product,lang);return;}
+              if(isRazer){await send(chatId,'Produkt '+product.title+' je nalezen. Použiji pouze jeho existující Shopify fotografie. Pro spuštění videa a zveřejnění napiš: „Zveřejni Erazer XP6 na Facebooku a TikToku.“');return;}
+              await send(chatId,'Produkt '+product.title+' je nalezen. Automatické generování kreativ je vypnuté mimo výslovně schválený produkt Erazer XP6.');return;
+            }
             if(marketingIntent)return;
           }
         }

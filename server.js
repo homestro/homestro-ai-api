@@ -57,6 +57,8 @@ app.use(cors({origin:true}));
 app.use(express.json({limit:'4mb',verify:(req,_res,buf)=>{req.rawBody=Buffer.from(buf);}}));
 const bannerAssetDir=process.env.BANNER_ASSET_DIR||'/tmp/homestro-banner-assets';
 app.use('/banner-assets',express.static(bannerAssetDir,{fallthrough:false,immutable:true,maxAge:'1h'}));
+const marketingAssetDir=process.env.MARKETING_ASSET_DIR||'/tmp/homestro-marketing-assets';
+app.use('/marketing-assets',express.static(marketingAssetDir,{fallthrough:false,immutable:true,maxAge:'1h'}));
 function cfg(){const domain=String(process.env.SHOPIFY_STORE_DOMAIN||'').trim().replace(/^https?:\/\//,'').replace(/\/$/,'');return{domain,token:String(process.env.SHOPIFY_ACCESS_TOKEN||'').trim(),clientId:String(process.env.SHOPIFY_CLIENT_ID||'').trim(),clientSecret:String(process.env.SHOPIFY_CLIENT_SECRET||'').trim()};}
 let cached={token:'',expires:0};
 async function getClientToken(){const c=cfg();if(!c.domain)throw Object.assign(new Error('Shopify is not configured.'),{status:503});if(cached.token&&Date.now()<cached.expires-60000)return cached.token;const direct=String(process.env.SHOPIFY_ACCESS_TOKEN||process.env.SHOPIFY_ADMIN_API_ACCESS_TOKEN||'').trim();if(direct)return direct;if(!c.clientId||!c.clientSecret)throw Object.assign(new Error('Shopify credentials are not configured.'),{status:503});const body=new URLSearchParams({client_id:c.clientId,client_secret:c.clientSecret,grant_type:'client_credentials'});const r=await fetch(`https://${c.domain}/admin/oauth/access_token`,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded','Accept':'application/json'},body});const text=await r.text();let d={};try{d=JSON.parse(text);}catch{throw Object.assign(new Error(`Shopify token endpoint returned HTTP ${r.status} instead of JSON (content-type: ${r.headers.get('content-type')||'unknown'}). Check Shopify app credentials/installation.`),{status:502});}if(!r.ok||!d.access_token)throw Object.assign(new Error(d.error_description||d.error||`Shopify token request failed (HTTP ${r.status})`),{status:502});cached={token:d.access_token,expires:Date.now()+Number(d.expires_in||86400)*1000};return cached.token;}
@@ -1925,6 +1927,88 @@ async function uploadBannerCarouselToShopify({product,variants}) {
  if(media.some((m,i)=>ordered[i]?.id!==m.id))throw new Error('SHOPIFY_CAROUSEL_ORDER_VERIFICATION_FAILED');
  return {productId:product.id,mediaIds:media.map(m=>m.id),urls:media.map(m=>m.image?.url||null),ordered:true};
 }
+async function createExistingProductVideo({product}){
+ if(String(product?.id||'')!=='gid://shopify/Product/16104466776446')throw new Error('PRODUCT_NOT_ALLOWLISTED_FOR_EXISTING_MEDIA_VIDEO');
+ const current=(await shopifyGraphQL('query($id:ID!){product(id:$id){id title status tags media(first:50){nodes{__typename ... on MediaImage{image{url}}}}}}',{id:product.id})).product;
+ if(!current||current.status!=='ACTIVE')throw new Error('RAZER_XP6_NOT_ACTIVE');
+ const tags=(current.tags||[]).map(x=>String(x).trim().toLowerCase());
+ if(tags.includes('homestro-ai-rejected')||tags.includes('homestro-qa-rejected'))throw new Error('RAZER_XP6_PRODUCT_BLOCKED');
+ const urls=[...new Set((current.media?.nodes||[]).filter(x=>x.__typename==='MediaImage'&&x.image?.url).map(x=>x.image.url))].slice(0,6);
+ if(urls.length<6)throw new Error('RAZER_XP6_NEEDS_SIX_EXISTING_SHOPIFY_IMAGES_FOUND_'+urls.length);
+ const variants=[];
+ for(let i=0;i<urls.length;i++){
+  const parsed=new URL(urls[i]);
+  if(parsed.protocol!=='https:'||!/(^|\.)shopifycdn\.net$|(^|\.)cdn\.shopify\.com$/.test(parsed.hostname))throw new Error('SHOPIFY_IMAGE_URL_NOT_TRUSTED');
+  const response=await fetch(parsed.href,{signal:AbortSignal.timeout(20000),headers:{Accept:'image/*'}});
+  if(!response.ok)throw new Error('SHOPIFY_IMAGE_DOWNLOAD_HTTP_'+response.status);
+  const type=String(response.headers.get('content-type')||'').split(';')[0].trim().toLowerCase();
+  if(!type.startsWith('image/'))throw new Error('SHOPIFY_MEDIA_NOT_IMAGE');
+  const buffer=Buffer.from(await response.arrayBuffer());
+  if(!buffer.length||buffer.length>20*1024*1024)throw new Error('SHOPIFY_IMAGE_SIZE_INVALID');
+  variants.push({buffer,filename:'shopify-existing-'+(i+1)+'.png'});
+ }
+ const video=await require('./banner-video').createBannerVideo({variants});
+ const digest=crypto.createHash('sha256').update(video).digest('hex');
+ const fs=require('node:fs/promises'),path=require('node:path');
+ await fs.mkdir(marketingAssetDir,{recursive:true});
+ const file=path.join(marketingAssetDir,digest+'.mp4');
+ try{await fs.writeFile(file,video,{flag:'wx'});}catch(error){if(error.code!=='EEXIST')throw error;}
+ const origin=String(process.env.JARVIS_PUBLIC_ORIGIN||'https://homestro-ai-api-fixed-current-production.up.railway.app').replace(/\/$/,'');
+ return {videoUrl:origin+'/marketing-assets/'+digest+'.mp4',imageCount:variants.length,source:'Shopify product media · '+current.id,sha256:digest};
+}
+async function publishTikTokVideo({videoUrl,caption,env=process.env}){
+ const apiKey=String(env.ZERNIO_API_KEY||'').trim();
+ const accountId=String(env.ZERNIO_TIKTOK_ACCOUNT_ID||'').trim();
+ if(!apiKey||!accountId)return {published:false,blocker:'ZERNIO_TIKTOK_CONFIGURATION_MISSING'};
+ const headers={Authorization:'Bearer '+apiKey,'Content-Type':'application/json'};
+ const base='https://zernio.com/api';
+ const request=async(path,options={})=>{
+  const response=await fetch(base+path,{...options,signal:AbortSignal.timeout(options.timeout||60000)});
+  const data=await response.json().catch(()=>({}));
+  if(!response.ok)throw new Error('ZERNIO_'+response.status+'_'+String(data.error||data.message||data.code||'API_ERROR').slice(0,120));
+  return data;
+ };
+ const creator=await request('/v1/accounts/'+encodeURIComponent(accountId)+'/tiktok/creator-info?mediaType=video',{headers:{Authorization:'Bearer '+apiKey}});
+ const privacy=(creator.privacyLevels||[]).map(x=>x.value);
+ if(!privacy.includes('PUBLIC_TO_EVERYONE'))return {published:false,blocker:'TIKTOK_PUBLIC_PRIVACY_NOT_ALLOWED'};
+ const toggles=creator.postingLimits?.interactionSettings||{};
+ if(toggles.allow_comment?.enabled===false)return {published:false,blocker:'TIKTOK_COMMENTS_DISABLED_BY_CREATOR'};
+ const parsed=new URL(videoUrl);
+ const expectedHost=new URL(String(env.JARVIS_PUBLIC_ORIGIN||'https://homestro-ai-api-fixed-current-production.up.railway.app')).hostname;
+ if(parsed.protocol!=='https:'||parsed.hostname!==expectedHost||!/^\/marketing-assets\/[a-f0-9]{64}\.mp4$/.test(parsed.pathname))return {published:false,blocker:'TIKTOK_VIDEO_URL_NOT_TRUSTED'};
+ const videoResponse=await fetch(videoUrl,{headers:{Accept:'video/mp4'},signal:AbortSignal.timeout(30000)});
+ if(!videoResponse.ok||!String(videoResponse.headers.get('content-type')||'').toLowerCase().startsWith('video/mp4'))return {published:false,blocker:'TIKTOK_VIDEO_ASSET_HTTP_OR_MIME_INVALID'};
+ const bytes=Buffer.from(await videoResponse.arrayBuffer());
+ if(bytes.length<10000||bytes.length>200*1024*1024)return {published:false,blocker:'TIKTOK_VIDEO_SIZE_OUT_OF_RANGE'};
+ const presign=await request('/v1/media/presign',{method:'POST',headers,body:JSON.stringify({filename:'homestro-erazer-xp6.mp4',contentType:'video/mp4',size:bytes.length,permanent:true})});
+ const upload=await fetch(presign.uploadUrl,{method:'PUT',headers:{'Content-Type':'video/mp4'},body:bytes,signal:AbortSignal.timeout(120000)});
+ if(!upload.ok)return {published:false,blocker:'ZERNIO_MEDIA_UPLOAD_HTTP_'+upload.status};
+ const created=await request('/v1/posts',{method:'POST',headers:{...headers,'Idempotency-Key':'homestro-erazer-xp6-'+crypto.createHash('sha256').update(bytes).digest('hex')},body:JSON.stringify({
+  content:String(caption||'Lenovo Erazer XP6 bei Homestro').slice(0,2200),
+  mediaItems:[{type:'video',url:presign.publicUrl}],
+  platforms:[{platform:'tiktok',accountId}],
+  tiktokSettings:{privacy_level:'PUBLIC_TO_EVERYONE',allow_comment:true,allow_duet:false,allow_stitch:false,content_preview_confirmed:true,express_consent_given:true,video_cover_timestamp_ms:1000},
+  publishNow:true
+ })});
+ const post=created.post||created.data?.post||created;
+ const platform=(post.platforms||created.platformResults||[]).find(x=>x.platform==='tiktok');
+ if(post.status==='published'&&platform?.status==='published')return {published:true,id:platform.platformPostId||platform.id||post._id,postId:post._id,permalink:platform.platformPostUrl||null,privacy:'PUBLIC_TO_EVERYONE',comments:true,duet:false,stitch:false};
+ return {published:false,blocker:'ZERNIO_TIKTOK_STATUS_'+String(platform?.status||post.status||'UNKNOWN').toUpperCase(),postId:post._id||null};
+}
+async function publishExistingProductVideo({videoUrl,caption}){
+ if(String(process.env.PILOT_PUBLISH_ENABLED||'false').toLowerCase()!=='true')return {
+  facebook:{published:false,blocker:'PILOT_PUBLISH_ENABLED_FALSE'},
+  instagram:{published:false,blocker:'PILOT_PUBLISH_ENABLED_FALSE'},
+  tiktok:{published:false,blocker:'TIKTOK_PUBLISH_ADAPTER_NOT_WIRED'}
+ };
+ const publish=async channel=>{
+  try{return await require('./meta-organic').publishOrganicDraft({channel,videoUrl,caption},{env:process.env,getCredentials:()=>metaAccess.getCredentials(),onCredentialError:metaAccess.onCredentialError});}
+  catch(error){return {published:false,blocker:String(error?.message||'META_VIDEO_PUBLISH_FAILED').slice(0,160)};}
+ };
+ const [facebook,instagram]=await Promise.all([publish('facebook'),publish('instagram')]);
+ const tiktok=await publishTikTokVideo({videoUrl,caption,env:process.env});
+ return {facebook,instagram,tiktok};
+}
 void Promise.resolve(registerTelegramBot(app,{
  env:process.env,
  getStatus:async()=>{
@@ -1947,6 +2031,8 @@ void Promise.resolve(registerTelegramBot(app,{
   bannerEstimateUSD:ESTIMATED_COST_USD_TOTAL,
   uploadSelectedBanner:({product,buffer,filename})=>uploadSelectedBannerToShopify({product,buffer,filename}),
   publishBanner:({assetUrl,caption})=>publishOrganicImageDraft({assetUrl,caption},{env:process.env,getCredentials:()=>metaAccess.getCredentials(),onCredentialError:metaAccess.onCredentialError}),
+  createExistingProductVideo,
+  publishExistingProductVideo,
  findProduct:async(term)=>{
   const raw=String(term).trim();
   const marker='homestro.de/products/';
