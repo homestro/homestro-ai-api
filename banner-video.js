@@ -30,8 +30,8 @@ async function createBannerVideo({variants, ffmpegPath=process.env.FFMPEG_PATH||
       // blurred, full-bleed copy fills the 9:16 canvas behind it.
       filters.push(
         '['+i+':v]split=2[bgsrc'+i+'][fgsrc'+i+'];'+
-        '[bgsrc'+i+']scale='+WIDTH+':'+HEIGHT+':force_original_aspect_ratio=increase,'+
-        'crop='+WIDTH+':'+HEIGHT+',boxblur=32:16,eq=brightness=-0.28[bg'+i+'];'+
+        '[bgsrc'+i+']scale=1080:1920:force_original_aspect_ratio=increase,'+
+        'crop=1080:1920,boxblur=32:16,eq=brightness=-0.28[bg'+i+'];'+
         '[fgsrc'+i+']scale=1000:1780:force_original_aspect_ratio=decrease[fg'+i+'];'+
         '[bg'+i+'][fg'+i+']overlay=(W-w)/2:(H-h)/2,'+
         'zoompan=z=\'min(zoom+0.0007,1.08)\':d=1:s='+WIDTH+'x'+HEIGHT+':fps='+FPS+
