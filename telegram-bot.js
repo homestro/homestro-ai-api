@@ -191,18 +191,10 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,searchPr
       if(!asset?.videoUrl)throw new Error(asset?.blocker||'EXISTING_SHOPIFY_MEDIA_VIDEO_FAILED');
       const caption='Lenovo Erazer XP6 bei Homestro – entdecke das Produkt und alle Details im Shop: '+(product.onlineStoreUrl||('https://homestro.de/products/'+product.handle));
       const result=await publishExistingProductVideo({videoUrl:asset.videoUrl,caption,channels:['facebook','instagram','tiktok']});
-      await send(chatId,[
-        'RAZER XP6 · VÝSLEDEK PUBLIKACE',
-        'Zdroj: '+(asset.source||'existující Shopify média'),
-        'Použité fotografie: '+(asset.imageCount||0),
-        'Facebook: '+(result.facebook?.published?'PUBLISHED · '+(result.facebook.id||'ID nepotvrzeno'):'NEPUBLIKOVÁNO · '+(result.facebook?.blocker||'bez potvrzení')),
-        'Instagram: '+(result.instagram?.published?'PUBLISHED · '+(result.instagram.id||'ID nepotvrzeno'):'NEPUBLIKOVÁNO · '+(result.instagram?.blocker||'bez potvrzení')),
-        'TikTok: '+(result.tiktok?.published?'PUBLISHED · '+(result.tiktok.id||'ID nepotvrzeno'):'NEPUBLIKOVÁNO · '+(result.tiktok?.blocker||'TIKTOK_PUBLISH_ADAPTER_NOT_WIRED')),
-        'Placená reklama: 0 € · zůstává vypnutá'
-      ].join('\n'));
+      await send(chatId,result.facebook?.published===true&&result.tiktok?.published===true?'ANO':'NE');
     }catch(error){
       console.warn('[telegram] RAZER_EXISTING_MEDIA_CAMPAIGN_FAILED '+String(error?.message||'FAILED'));
-      await send(chatId,'Razer XP6 nebyl publikován. Přesná chyba: '+String(error?.message||'CAMPAIGN_FAILED')+'. Žádné nové fotografie nebyly vytvořeny.');
+      await send(chatId,'NE');
     }
   };
   const startBannerPreview=async(chatId,term,knownProduct=null,lang='cs')=>{
