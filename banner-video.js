@@ -22,7 +22,7 @@ async function createBannerVideo({variants, ffmpegPath=process.env.FFMPEG_PATH||
       await fs.writeFile(file,variants[i].buffer,{flag:'wx'});
       inputs.push(file);
     }
-    const args=['-y','-hide_banner','-loglevel','error'];
+    const args=['-y','-hide_banner','-loglevel','error','-filter_threads','1','-filter_complex_threads','1'];
     for(const file of inputs)args.push('-loop','1','-framerate',String(FPS),'-t','2.8','-i',file);
     const filters=[];
     for(let i=0;i<6;i++){
@@ -30,9 +30,9 @@ async function createBannerVideo({variants, ffmpegPath=process.env.FFMPEG_PATH||
       // blurred, full-bleed copy fills the 9:16 canvas behind it.
       filters.push(
         '['+i+':v]split=2[bgsrc'+i+'][fgsrc'+i+'];'+
-        '[bgsrc'+i+']scale=540:960:force_original_aspect_ratio=increase,'+
+        '[bgsrc'+i+']scale=540:960:force_original_aspect_ratio=increase:flags=bilinear,'+
         'crop=540:960,boxblur=16:8,scale=1080:1920,eq=brightness=-0.28[bg'+i+'];'+
-        '[fgsrc'+i+']scale=1000:1780:force_original_aspect_ratio=decrease[fg'+i+'];'+
+        '[fgsrc'+i+']scale=1000:1780:force_original_aspect_ratio=decrease:flags=bilinear,setsar=1[fg'+i+'];'+
         '[bg'+i+'][fg'+i+']overlay=(W-w)/2:(H-h)/2,'+
         'zoompan=z=\'min(zoom+0.0007,1.08)\':d=1:s='+WIDTH+'x'+HEIGHT+':fps='+FPS+
         ',setsar=1,fps=30,format=yuv420p[v'+i+']'
@@ -47,8 +47,9 @@ async function createBannerVideo({variants, ffmpegPath=process.env.FFMPEG_PATH||
     }
     filters.push('['+previous+']trim=duration='+DURATION+',setpts=PTS-STARTPTS,format=yuv420p[outv]');
     args.push('-filter_complex',filters.join(';'),'-map','[outv]','-an','-t',String(DURATION),
-      '-r',String(FPS),'-c:v','libx264','-preset','veryfast','-crf','23',
-      '-pix_fmt','yuv420p','-movflags','+faststart',path.join(dir,'story.mp4'));
+      '-r',String(FPS),'-c:v','libx264','-preset','ultrafast','-tune','stillimage','-crf','24',
+      '-threads','1','-x264-params','threads=1:lookahead-threads=1:sliced-threads=1',
+      '-pix_fmt','yuv420p','-max_muxing_queue_size','1024','-movflags','+faststart',path.join(dir,'story.mp4'));
     try { await run(ffmpegPath,args,{timeout:180000,maxBuffer:4*1024*1024}); }
     catch(error) {
       const detail=String(error?.stderr||error?.message||'FFMPEG_FAILED').slice(0,600);
