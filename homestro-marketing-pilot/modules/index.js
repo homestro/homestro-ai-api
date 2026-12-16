@@ -8,7 +8,7 @@ import {GeneratedVideoDrafts} from './generative-video.js';
 import {checkMetaOrganicAudience} from './meta-audience-check.js';
 import express from 'express';
 import {join} from 'node:path';
-import {stat} from 'node:fs/promises';
+import {stat,mkdir,writeFile} from 'node:fs/promises';
 import {randomBytes} from 'node:crypto';
 import {secureEqual,codeOf,log,fail,config,hash} from './core.js';
 import {compilePost} from './localization.js';
@@ -58,6 +58,17 @@ export async function attachMarketing(app,{pool,graphql,localizer,prepareInputs,
     if(process.env.PILOT_OPENAI_DIAGNOSTIC_ONCE==='true')try{log('OPENAI_ACCESS_DIAGNOSTIC',await checkOpenAiAccess(cfg));}
     catch(e){log('OPENAI_ACCESS_DIAGNOSTIC',{status:'unavailable',reason:codeOf(e),generationPerformed:false});}
     const renderer=new MediaRenderer(cfg), meta=new MetaOrganic(cfg);
+    if(process.env.HOMESTRO_FFMPEG_SMOKE_TEST_ONCE==='true') {
+      const marker=join(cfg.dataDir,'ffmpeg-smoke-test.once');
+      await mkdir(cfg.dataDir,{recursive:true});
+      try { await stat(marker); log('FFMPEG_SMOKE_TEST_SKIPPED',{reason:'ALREADY_ATTEMPTED'}); }
+      catch {
+        await writeFile(marker,new Date().toISOString(),'utf8');
+        try { const result=await (await import('./media.js')).runPilotFfmpegSmokeTest();
+          log('FFMPEG_SMOKE_TEST_RESULT',result);
+        } catch(e) { log('FFMPEG_SMOKE_TEST_FAILED',{reason:codeOf(e),paidGeneration:false}); }
+      }
+    }
     const ingestion=new Ingestion({store,renderer,localizer,feeRate:cfg.feeRate,cfg});
     const extras=async(id,raw)=>({...((prepareInputs && raw)?await prepareInputs(raw):{}),
       ...((await pool.query('SELECT inputs FROM marketing_inputs WHERE product_id=$1',[id])).rows[0]?.inputs||{})});
@@ -88,6 +99,15 @@ export async function attachMarketing(app,{pool,graphql,localizer,prepareInputs,
           ? importedMedia?importedMedia.ensure(job,source):Promise.reject(new Error('IMPORTED_ASSET_VERIFIER_UNAVAILABLE'))
           : ensureApprovedAssets({job,source,cfg,renderer})});
         await social.migrate();
+        const recoveryAudit=(await pool.query(`SELECT id,product_id,channel,status,error_code,attempted_at,
+          remote->>'phase' AS phase,remote->>'providerPostId' AS provider_post_id,
+          remote->>'providerDiagnostic' AS provider_diagnostic,
+          remote ? 'recoveryProbe' AS recovery_probe_checked,
+          remote ? 'assetRepairProbe' AS asset_repair_probe_checked
+          FROM marketing_social_posts WHERE status='recovery_required'
+          ORDER BY attempted_at DESC NULLS LAST LIMIT 20`)).rows;
+        log('SOCIAL_RECOVERY_ITEMS_AUDIT',{count:recoveryAudit.length,items:recoveryAudit,
+          writesPerformed:false,automaticRetry:false});
         if(String(process.env.PILOT_SOCIAL_CHECK_CONNECTION).toLowerCase()==='true') {
           social.checkTikTokPreflight()
             .then(result=>log('TIKTOK_PREFLIGHT_CHECK',result))
