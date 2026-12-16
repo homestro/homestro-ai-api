@@ -18,9 +18,9 @@ test('disabled connector needs no credentials and cannot change Meta configurati
   assert.equal(socialConfig({},base),null);
   assert.throws(()=>socialConfig({PILOT_SOCIAL_ENABLED:'true'},base),{code:'ZERNIO_CREDENTIALS_UNAVAILABLE'});
 });
-test('TikTok rejects photo carousels while Pinterest reuses only the first photo',()=>{
-  const p=source(),pin=prepareSocial(p,'pinterest',providerCfg);
-  assert.throws(()=>prepareSocial(p,'tiktok',providerCfg),{code:'TIKTOK_VIDEO_REQUIRED'});
+test('TikTok accepts native photo carousels while Pinterest reuses only the first photo',()=>{
+  const p=source(),pin=prepareSocial(p,'pinterest',providerCfg),tt=prepareSocial(p,'tiktok',providerCfg);
+  assert.equal(tt.format,'carousel');assert.equal(tt.imageURLs.length,2);
   assert.equal(pin.imageURLs.length,1);assert.equal(pin.adSpendEUR,0);assert.equal(p.asset.imageURLs.length,2);
   assert.match(pin.productURL,/utm_source=pinterest/);
 });
