@@ -1942,6 +1942,7 @@ void Promise.resolve(registerTelegramBot(app,{
  },
   generateBanner:({product})=>generateBanner({product,env:process.env,assetDir:bannerAssetDir}),
   createBannerVideo:({variants})=>require('./banner-video').createBannerVideo({variants}),
+  createLocalTestVideo:()=>require('./banner-video').createLocalTestVideo(),
   uploadBannerCarousel:({product,variants})=>uploadBannerCarouselToShopify({product,variants}),
   bannerEstimateUSD:ESTIMATED_COST_USD_TOTAL,
   uploadSelectedBanner:({product,buffer,filename})=>uploadSelectedBannerToShopify({product,buffer,filename}),
