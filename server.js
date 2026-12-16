@@ -1956,6 +1956,33 @@ async function createExistingProductVideo({product}){
  const origin=String(process.env.JARVIS_PUBLIC_ORIGIN||'https://homestro-ai-api-fixed-current-production.up.railway.app').replace(/\/$/,'');
  return {videoUrl:origin+'/marketing-assets/'+digest+'.mp4',imageCount:variants.length,source:'Shopify product media · '+current.id,sha256:digest};
 }
+async function publishTikTokVideo({videoUrl,caption,env=process.env}){
+ const token=String(env.TIKTOK_ACCESS_TOKEN||'').trim();
+ if(!token)return {published:false,blocker:'TIKTOK_ACCESS_TOKEN_MISSING'};
+ const parsed=new URL(videoUrl);
+ const expectedHost=new URL(String(env.JARVIS_PUBLIC_ORIGIN||'https://homestro-ai-api-fixed-current-production.up.railway.app')).hostname;
+ if(parsed.protocol!=='https:'||parsed.hostname!==expectedHost||!/^\\/marketing-assets\\/[a-f0-9]{64}\\.mp4$/.test(parsed.pathname))return {published:false,blocker:'TIKTOK_VIDEO_URL_NOT_TRUSTED'};
+ const headers={Authorization:'Bearer '+token,'Content-Type':'application/json; charset=UTF-8'};
+ const init=await fetch('https://open.tiktokapis.com/v2/post/publish/video/init/',{
+  method:'POST',headers,signal:AbortSignal.timeout(30000),
+  body:JSON.stringify({post_info:{title:String(caption||'').slice(0,2200),privacy_level:'PUBLIC_TO_EVERYONE',disable_comment:false,disable_duet:true,disable_stitch:true,video_cover_timestamp_ms:1000},source_info:{source:'PULL_FROM_URL',video_url:videoUrl}})
+ });
+ const initData=await init.json().catch(()=>({}));
+ if(!init.ok||initData.error?.code!=='ok'||!initData.data?.publish_id)return {published:false,blocker:'TIKTOK_INIT_FAILED_'+(initData.error?.code||init.status)};
+ const publishId=initData.data.publish_id;
+ for(let attempt=0;attempt<24;attempt++){
+  if(attempt)await new Promise(resolve=>setTimeout(resolve,5000));
+  const status=await fetch('https://open.tiktokapis.com/v2/post/publish/status/fetch/',{
+   method:'POST',headers,signal:AbortSignal.timeout(20000),body:JSON.stringify({publish_id:publishId})
+  });
+  const data=await status.json().catch(()=>({}));
+  if(!status.ok||data.error?.code!=='ok')return {published:false,blocker:'TIKTOK_STATUS_FAILED_'+(data.error?.code||status.status),publishId};
+  const state=data.data?.status;
+  if(state==='PUBLISH_COMPLETE')return {published:true,id:data.data?.publicaly_available_post_id?.[0]||publishId,publishId,privacy:'PUBLIC_TO_EVERYONE',comments:true,duet:false,stitch:false};
+  if(['FAILED','PUBLISH_FAILED'].includes(state))return {published:false,blocker:'TIKTOK_PUBLISH_FAILED',publishId};
+ }
+ return {published:false,blocker:'TIKTOK_PUBLISH_PROCESSING_TIMEOUT',publishId};
+}
 async function publishExistingProductVideo({videoUrl,caption}){
  if(String(process.env.PILOT_PUBLISH_ENABLED||'false').toLowerCase()!=='true')return {
   facebook:{published:false,blocker:'PILOT_PUBLISH_ENABLED_FALSE'},
@@ -1967,7 +1994,8 @@ async function publishExistingProductVideo({videoUrl,caption}){
   catch(error){return {published:false,blocker:String(error?.message||'META_VIDEO_PUBLISH_FAILED').slice(0,160)};}
  };
  const [facebook,instagram]=await Promise.all([publish('facebook'),publish('instagram')]);
- return {facebook,instagram,tiktok:{published:false,blocker:'TIKTOK_PUBLISH_ADAPTER_NOT_WIRED'}};
+ const tiktok=await publishTikTokVideo({videoUrl,caption,env:process.env});
+ return {facebook,instagram,tiktok};
 }
 void Promise.resolve(registerTelegramBot(app,{
  env:process.env,
