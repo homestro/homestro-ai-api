@@ -133,7 +133,94 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
   } else {
     console.warn('[telegram] DURABLE_CHAT_MEMORY_DISABLED DATABASE_URL_MISSING');
   }
-  let testVideoRunning=false;
+  let testVideoRunning=false;\n  const pendingPosts=new Map();
+  const postKeyboard=id=>({inline_keyboard:[
+    [{text:'🚀 Schválit a zveřejnit VŠE (FB + IG + Google + TikTok)',callback_data:'publish_all:'+id}],
+    [{text:'📘 Zveřejnit na Meta (FB + IG)',callback_data:'publish_meta:'+id}],
+    [{text:'📍 Zveřejnit na Google profil',callback_data:'publish_google:'+id}],
+    [{text:'🎵 Zveřejnit na TikTok (Video)',callback_data:'publish_tiktok:'+id}],
+    [{text:'🔄 Přegenerovat text',callback_data:'regen_post:'+id},{text:'❌ Zahodit',callback_data:'discard_post:'+id}]
+  ]});
+  const savePending=(chatId,body,photoFileId=null,source='user')=>{
+    const id=Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+    pendingPosts.set(id,{chatId:String(chatId),body:String(body),photoFileId,source,createdAt:Date.now()});
+    while(pendingPosts.size>30)pendingPosts.delete(pendingPosts.keys().next().value);
+    return id;
+  };
+  const publishMeta=async post=>{
+    const results=[];
+    const page=String(env.META_PAGE_ID||'').trim(),token=String(env.META_PAGE_ACCESS_TOKEN||'').trim();
+    if(!page)results.push('⚠️ Facebook: Chybí META_PAGE_ID v Railway');
+    else if(!token)results.push('⚠️ Facebook: Chybí META_PAGE_ACCESS_TOKEN v Railway');
+    else if(!post.photoFileId)results.push('⚠️ Facebook: K publikaci je potřeba fotografie');
+    else try{
+      const meta=await telegramApi(token,'getFile',{file_id:post.photoFileId});
+      const dl=await fetch('https://api.telegram.org/file/bot'+String(env.TELEGRAM_BOT_TOKEN)+'/'+meta.file_path);
+      if(!dl.ok)throw new Error('Telegram photo download HTTP '+dl.status);
+      const form=new FormData();form.append('caption',post.body);form.append('access_token',token);
+      form.append('source',new Blob([await dl.arrayBuffer()],{type:'image/jpeg'}),'ms-handwerk.jpg');
+      const resp=await fetch('https://graph.facebook.com/v21.0/'+page+'/photos',{method:'POST',body:form});
+      const data=await resp.json();if(!resp.ok||data.error)throw new Error(data.error?.message||'Meta API error');
+      results.push('✅ Facebook: Zveřejněno ('+(data.id||data.post_id||'OK')+')');
+    }catch(e){results.push('❌ Facebook: '+String(e.message||'API chyba').slice(0,250));}
+    const ig=String(env.META_IG_USER_ID||'').trim();
+    if(!ig)results.push('⚠️ Instagram: Chybí META_IG_USER_ID v Railway');
+    else if(!token)results.push('⚠️ Instagram: Chybí META_PAGE_ACCESS_TOKEN v Railway');
+    else if(!post.photoFileId)results.push('⚠️ Instagram: K publikaci je potřeba fotografie');
+    else try{
+      const meta=await telegramApi(String(env.TELEGRAM_BOT_TOKEN),'getFile',{file_id:post.photoFileId});
+      const dl=await fetch('https://api.telegram.org/file/bot'+String(env.TELEGRAM_BOT_TOKEN)+'/'+meta.file_path);
+      if(!dl.ok)throw new Error('Photo download HTTP '+dl.status);
+      const bytes=Buffer.from(await dl.arrayBuffer());
+      const upload=await fetch('https://graph.facebook.com/v21.0/'+ig+'/media',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({caption:post.body,image_url:'data:image/jpeg;base64,'+bytes.toString('base64'),access_token:token})});
+      const u=await upload.json();if(!upload.ok||u.error||!u.id)throw new Error(u.error?.message||'IG media create failed');
+      const pub=await fetch('https://graph.facebook.com/v21.0/'+ig+'/media_publish',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({creation_id:u.id,access_token:token})});
+      const p=await pub.json();if(!pub.ok||p.error)throw new Error(p.error?.message||'IG publish failed');
+      results.push('✅ Instagram: Zveřejněno ('+(p.id||'OK')+')');
+    }catch(e){results.push('❌ Instagram: '+String(e.message||'API chyba').slice(0,250));}
+    return results;
+  };
+  const publishGoogle=async post=>{
+    const results=[],account=String(env.GOOGLE_BUSINESS_ACCOUNT_ID||'').trim(),location=String(env.GOOGLE_LOCATION_ID||'').trim();
+    for(const [key,val] of [['GOOGLE_BUSINESS_ACCOUNT_ID',account],['GOOGLE_LOCATION_ID',location],['GOOGLE_REFRESH_TOKEN',env.GOOGLE_REFRESH_TOKEN],['GOOGLE_CLIENT_ID',env.GOOGLE_CLIENT_ID],['GOOGLE_CLIENT_SECRET',env.GOOGLE_CLIENT_SECRET]])if(!String(val||'').trim())return ['⚠️ Google: Chybí '+key+' v Railway'];
+    try{
+      const tokenResp=await fetch('https://oauth2.googleapis.com/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({client_id:env.GOOGLE_CLIENT_ID,client_secret:env.GOOGLE_CLIENT_SECRET,refresh_token:env.GOOGLE_REFRESH_TOKEN,grant_type:'refresh_token'})});
+      const td=await tokenResp.json();if(!tokenResp.ok||!td.access_token)throw new Error(td.error_description||td.error||'OAuth refresh failed');
+      const url='https://mybusiness.googleapis.com/v4/accounts/'+account+'/locations/'+location+'/localPosts';
+      const resp=await fetch(url,{method:'POST',headers:{Authorization:'Bearer '+td.access_token,'Content-Type':'application/json'},body:JSON.stringify({languageCode:'de',summary:post.body,callToAction:{actionType:'CALL',url:'tel:+4917636336476'},topicType:'STANDARD'})});
+      const data=await resp.json();if(!resp.ok)throw new Error(data.error?.message||'Google Local Post API error');
+      results.push('✅ Google Profil: Zveřejněno');
+    }catch(e){results.push('❌ Google: '+String(e.message||'API chyba').slice(0,250));}
+    return results;
+  };
+  const publishTikTok=async post=>{
+    if(!env.TIKTOK_ACCESS_TOKEN)return ['⚠️ TikTok: Chybí TIKTOK_ACCESS_TOKEN v Railway'];
+    if(!post.photoFileId)return ['⚠️ TikTok: K vytvoření videa je potřeba fotografie'];
+    try{
+      const {spawn}=require('child_process'),fs=require('fs'),os=require('os'),path=require('path');
+      const meta=await telegramApi(String(env.TELEGRAM_BOT_TOKEN),'getFile',{file_id:post.photoFileId});
+      const dl=await fetch('https://api.telegram.org/file/bot'+String(env.TELEGRAM_BOT_TOKEN)+'/'+meta.file_path);
+      if(!dl.ok)throw new Error('Photo download HTTP '+dl.status);
+      const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ms-tiktok-')),img=path.join(dir,'source.jpg'),mp4=path.join(dir,'clip.mp4');
+      fs.writeFileSync(img,Buffer.from(await dl.arrayBuffer()));
+      await new Promise((resolve,reject)=>{const ff=spawn('ffmpeg',['-y','-loop','1','-i',img,'-t','10','-vf','scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920','-r','30','-c:v','libx264','-pix_fmt','yuv420p','-movflags','+faststart',mp4]);let err='';ff.stderr.on('data',d=>err+=d);ff.on('error',reject);ff.on('close',code=>code===0?resolve():reject(new Error('FFmpeg failed: '+err.slice(-300))));});
+      const video=fs.readFileSync(mp4),init=await fetch('https://open.tiktokapis.com/v2/post/publish/video/init/',{method:'POST',headers:{Authorization:'Bearer '+env.TIKTOK_ACCESS_TOKEN,'Content-Type':'application/json; charset=UTF-8'},body:JSON.stringify({post_info:{title:post.body.slice(0,150),privacy_level:'PUBLIC_TO_EVERYONE',disable_duet:true,disable_comment:false,disable_stitch:true,video_cover_timestamp_ms:1000},source_info:{source:'FILE_UPLOAD',video_size:video.length,chunk_size:video.length,total_chunk_count:1}})});
+      const idata=await init.json();if(!init.ok||idata.error?.code!=='ok'||!idata.data?.upload_url)throw new Error(idata.error?.message||idata.error?.code||'TikTok init failed');
+      const put=await fetch(idata.data.upload_url,{method:'PUT',headers:{'Content-Type':'video/mp4','Content-Range':'bytes 0-'+(video.length-1)+'/'+video.length,'Content-Length':String(video.length)},body:video});
+      if(!put.ok)throw new Error('TikTok upload HTTP '+put.status);
+      fs.rmSync(dir,{recursive:true,force:true});return ['✅ TikTok: Video odesláno k publikaci (TikTok může provést moderaci)'];
+    }catch(e){return ['❌ TikTok: '+String(e.message||'API chyba').slice(0,250)];}
+  };
+  const publishTargets=async(id,target)=>{
+    const post=pendingPosts.get(id);if(!post)return '⚠️ Návrh už není v dočasné frontě (restart bota/fronta vypršela).';
+    let results=[];
+    if(target==='publish_all'||target==='publish_meta')results.push(...await publishMeta(post));
+    if(target==='publish_all'||target==='publish_google')results.push(...await publishGoogle(post));
+    if(target==='publish_all'||target==='publish_tiktok')results.push(...await publishTikTok(post));
+    return 'VÝSLEDEK PUBLIKOVÁNÍ · MS HANDWERK & SERVICE\n'+results.join('\n');
+  };
+  const approvalKeyboard=postKeyboard;
+
   const token=String(env.TELEGRAM_BOT_TOKEN||'').trim();
   const secret=String(env.TELEGRAM_WEBHOOK_SECRET||'').trim();
   const configuredChat=String(env.TELEGRAM_CHAT_ID||'').trim();
@@ -310,7 +397,8 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
               await memoryPool.query("DELETE FROM telegram_chat_memory WHERE chat_id=$1 AND id NOT IN (SELECT id FROM telegram_chat_memory WHERE chat_id=$1 ORDER BY id DESC LIMIT 80)",[chatId]);
             } catch(memoryError) { console.warn('[telegram] MEMORY_SAVE_FAILED '+String(memoryError?.message||'DATABASE_ERROR')); }
           }
-          await send(chatId,String(answer).slice(0,MAX_MESSAGE_LENGTH));
+          const postId=savePending(chatId,String(answer).slice(0,MAX_MESSAGE_LENGTH),hasPhoto?message.photo[message.photo.length-1].file_id:null,'user');
+          await send(chatId,'SCHVÁLIT PŘÍSPĚVEK · MS HANDWERK & SERVICE\\n\\n'+String(answer).slice(0,MAX_MESSAGE_LENGTH)+'\\n\\nNávrh je uložen do dočasné fronty. Vyber publikování:',postKeyboard(postId));
         } catch(error) {
           console.warn('[telegram] AI_REPLY_FAILED '+JSON.stringify({httpStatus:error?.httpStatus||null,providerCode:error?.providerCode||null,message:String(error?.message||'AI_REPLY_FAILED').slice(0,600)}));
           if(command==='/reklama') {
@@ -324,6 +412,37 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
       }
     })().catch(error=>console.warn('[telegram] COMMAND_FAILED '+String(error?.message||'COMMAND_FAILED')));
   });
+  // Daily German post draft at 16:30 Europe/Berlin; durable PostgreSQL day-lock prevents duplicate generation.
+  if(configuredChat&&env.DATABASE_URL) {
+    try {
+      const dailyPool=new Pool({connectionString:env.DATABASE_URL,max:1,connectionTimeoutMillis:10000,query_timeout:15000});
+      dailyPool.on('error',()=>console.warn('[telegram] DAILY_POST_DATABASE_CONNECTION_ERROR'));
+      const dailyServices=['Vinyl- und Laminatverlegung','Küchen- und Möbelmontage','Reparaturen und Spachtelarbeiten','Wohnungsrenovierung','Terrassenarbeiten'];
+      const dailyTick=async()=>{
+        try{
+          const now=new Date(),parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Berlin',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(now);
+          const val=k=>parts.find(p=>p.type===k)?.value,day=val('year')+'-'+val('month')+'-'+val('day');
+          if(val('hour')!=='16'||val('minute')!=='30')return;
+          await dailyPool.query("CREATE TABLE IF NOT EXISTS telegram_daily_post_schedule (post_date date PRIMARY KEY, created_at timestamptz NOT NULL DEFAULT now(), post_id text, status text NOT NULL DEFAULT 'generated')");
+          const lock=await dailyPool.query("INSERT INTO telegram_daily_post_schedule(post_date,status) VALUES($1,'generating') ON CONFLICT(post_date) DO NOTHING RETURNING post_date",[day]);
+          if(!lock.rowCount)return;
+          const topic=dailyServices[Math.floor(Date.now()/86400000)%dailyServices.length];
+          let body='Sie suchen zuverlässige Unterstützung in Kempten und Umgebung? MS Handwerk & Service übernimmt '+topic+'. Saubere Ausführung, sorgfältige Arbeit und persönliche Abstimmung. Jetzt kostenlose Besichtigung anfragen: 0176 36336476 (Telefon / WhatsApp). #Kempten #Allgäu #Handwerk #Renovierung #Hausservice';
+          const key=String(env.OPENAI_API_KEY||'').trim();
+          if(key)try{
+            const ai=await fetch('https://api.openai.com/v1/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify({model:'gpt-4o-mini',temperature:0.4,max_tokens:600,messages:[{role:'system',content:'Schreibe einen prägnanten, aufmerksamkeitsstarken deutschen Social-Media-Beitrag für MS Handwerk & Service in Kempten. Erlaubte Themen: Vinyl/Laminat, Küchen-/Möbelmontage, Reparaturen/Spachteln, Wohnungsrenovierung, Terrassen. Keine Malerarbeiten, keine erfundenen Details, Preise oder Garantien. CTA kostenlose Besichtigung, Telefon/WhatsApp 0176 36336476, lokale Hashtags. Nur fertiger Post.'},{role:'user',content:'Tagesbeitrag zum Thema '+topic}]}),signal:AbortSignal.timeout(20000)});
+            const d=await ai.json();if(ai.ok&&d.choices?.[0]?.message?.content)body=d.choices[0].message.content;
+          }catch(e){console.warn('[telegram] DAILY_OPENAI_FALLBACK '+String(e.message||'AI_ERROR'));}
+          const id=savePending(configuredChat,body,null,'daily');
+          const sent=await send(configuredChat,'📅 TAGESBEITRAG · '+day+' · MS HANDWERK & SERVICE\\n\\n'+body+'\\n\\nMit 1 Klick freigeben:',postKeyboard(id));
+          await dailyPool.query("UPDATE telegram_daily_post_schedule SET post_id=$2,status=$3 WHERE post_date=$1",[day,id,sent?'pending_approval':'telegram_send_failed']);
+          console.log('[telegram] DAILY_POST_CREATED '+JSON.stringify({day,postId:id,telegramSent:sent,topic}));
+        }catch(e){console.warn('[telegram] DAILY_POST_TICK_FAILED '+String(e.message||'FAILED'));}
+      };
+      void dailyTick();const dailyTimer=setInterval(()=>void dailyTick(),60000);dailyTimer.unref?.();
+      console.log('[telegram] DAILY_POST_SCHEDULE_ENABLED '+JSON.stringify({time:'16:30',timezone:'Europe/Berlin',database:true}));
+    }catch(e){console.warn('[telegram] DAILY_POST_SCHEDULE_DISABLED '+String(e.message||'DATABASE_UNAVAILABLE'));}
+  }
   // Durable 14-day reminder: PostgreSQL stores the due date so restarts do not reset the interval.
   if(configuredChat&&env.DATABASE_URL) {
     try {
