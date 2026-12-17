@@ -35,14 +35,11 @@ async function fetchTelegramPhotoDataUrl(botToken,photoList) {
   const bytes=Buffer.from(await response.arrayBuffer());
   if(!bytes.length||bytes.length>20*1024*1024)throw new Error('TELEGRAM_PHOTO_SIZE_INVALID');
 
-  // Telegram may return octet-stream or an inaccurate header. Prefer the actual file extension.
-  const extension=filePath.toLowerCase().match(/\\.(jpg|jpeg|png|webp)$/)?.[1];
-  const extensionMime=extension==='png'?'image/png':extension==='webp'?'image/webp':'image/jpeg';
-  const headerMime=String(response.headers.get('content-type')||'').split(';')[0].trim().toLowerCase();
-  const acceptedHeader=/^(image\\/(jpeg|png|webp)|application\\/octet-stream)$/i.test(headerMime);
-  if(!acceptedHeader&&!extension)throw new Error('TELEGRAM_PHOTO_MIME_UNSUPPORTED');
-  const mime=extensionMime;
-  return 'data:'+mime+';base64,'+bytes.toString('base64');
+  // Trust Telegram's file_path extension; its response content-type may be missing or generic.
+  const mime=filePath.toLowerCase().endsWith('.png')?'image/png':
+    filePath.toLowerCase().endsWith('.webp')?'image/webp':'image/jpeg';
+  const base64=bytes.toString('base64');
+  return `data:${mime};base64,${base64}`;
 }
 
 function statusText(status={}) {
@@ -289,7 +286,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
             body:JSON.stringify({
               model:'gpt-4o-mini',
               temperature:0.3,
-              max_tokens:500,
+              max_tokens:900,
               messages:[
                 {role:'system',content:'Du bist ein erfahrener Marketing-Spezialist für MS Handwerk & Service in Kempten (Allgäu), Deutschland. Unsere Hauptleistungen sind Dachreinigung, Terrassenverlegung sowie Haus- und Gartenservice. Wenn der Nutzer ein Arbeitsfoto (mit oder ohne Bildunterschrift) oder eine kurze Beschreibung einer erledigten Arbeit sendet, analysiere das Foto und erstelle sofort einen fertigen, aufmerksamkeitsstarken Werbebeitrag für Facebook und Instagram auf Deutsch. Nur wenn ausdrücklich darum gebeten wird, schreibe auf Tschechisch. Der Beitrag enthält immer: eine überzeugende Überschrift für Hausbesitzer im Allgäu; einen kurzen, bildbezogenen Text über Qualität, Zuverlässigkeit und saubere Arbeit, ohne Details zu erfinden, die auf dem Foto oder in der Beschreibung nicht erkennbar sind; eine klare CTA „Kostenlose Besichtigung anfragen“ mit Kontakt über WhatsApp/Telefon 0176 36336476 in Kempten und Umgebung; und die Hashtags #Kempten #Allgäu #Handwerk #Dachreinigung #Terrassenbau #Gartenservice. Gib ausschließlich den fertigen kopierbaren Beitrag aus, ohne Vorrede oder Erklärungen. Erfinde keine Preise, Garantien, Kundenbewertungen oder abgeschlossenen Arbeitsschritte. Wenn das Bild die Leistung nicht eindeutig zeigt, formuliere neutral und erfinde nichts. Shopify, Homestro und Produktsuche sind für diesen Bot nicht relevant.'},
                 {role:'user',content:userContent}
