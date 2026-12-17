@@ -23,6 +23,21 @@ async function telegramApi(token,method,payload) {
   throw new Error(String(lastError?.message||'TELEGRAM_API_UNAVAILABLE').includes('fetch')?'TELEGRAM_NETWORK_UNAVAILABLE':String(lastError?.message||'TELEGRAM_API_FAILED'));
 }
 
+async function fetchTelegramPhotoDataUrl(botToken,photoList) {
+  if(!Array.isArray(photoList)||photoList.length===0)throw new Error('TELEGRAM_PHOTO_MISSING');
+  const bestPhoto=photoList[photoList.length-1];
+  const fileMeta=await telegramApi(botToken,'getFile',{file_id:bestPhoto.file_id});
+  if(!fileMeta?.file_path)throw new Error('TELEGRAM_FILE_PATH_MISSING');
+  const fileUrl='https://api.telegram.org/file/bot'+botToken+'/'+fileMeta.file_path;
+  const response=await fetch(fileUrl,{signal:AbortSignal.timeout(30000),redirect:'error'});
+  if(!response.ok)throw new Error('TELEGRAM_FILE_DOWNLOAD_HTTP_'+response.status);
+  const bytes=Buffer.from(await response.arrayBuffer());
+  if(!bytes.length||bytes.length>20*1024*1024)throw new Error('TELEGRAM_PHOTO_SIZE_INVALID');
+  const mime=String(response.headers.get('content-type')||'image/jpeg').split(';')[0];
+  if(!/^image\/(jpeg|png|webp)$/i.test(mime))throw new Error('TELEGRAM_PHOTO_MIME_UNSUPPORTED');
+  return 'data:'+mime+';base64,'+bytes.toString('base64');
+}
+
 function statusText(status={}) {
   const locked=status.paidAdsLocked===true;
   return [
@@ -98,41 +113,7 @@ function kleinanzeigenDrafts(cycle=Math.floor(Date.now()/KLEINANZEIGEN_CYCLE_MS)
   });
 }
 
-function adDraft(product) {
-  const title=clean(product.title).slice(0,140);
-  const url=product.onlineStoreUrl||('https://homestro.de/products/'+product.handle);
-  const variant=(product.variants?.nodes||[]).find(v=>Number(v.inventoryQuantity)>0)||
-    (product.variants?.nodes||[]).find(v=>Number(v.price)>0);
-  const price=variant?.price?Number(variant.price).toLocaleString('de-DE',{style:'currency',currency:'EUR'}):'';
-  const priceLine=price?' Ab '+price+'.':'';
-  const fb='Neu bei Homestro: '+title+'.'+priceLine+'\nJetzt im Shop ansehen: '+url;
-  const instagram='Ein echtes Highlight für deinen Alltag: '+title+'.'+priceLine+'\nEntdecke das Produkt jetzt bei Homestro. Link im Shop: '+url+'\n#Homestro #Wohnen #Alltag';
-  const googleHeadline=title.length<=30?title:title.slice(0,27).replace(/\s+\S*$/,'')+'…';
-  const googleDescription=('Entdecke '+title+' bei Homestro. Details und Verfügbarkeit im Shop.').slice(0,90);
-  const tiktok='Schon entdeckt? '+title+'.'+priceLine+'\nMehr erfahren: '+url;
-  return [
-    'WERBUNG-ENTWÜRFE · NICHT VERÖFFENTLICHT',
-    '',
-    'Facebook · DE',
-    fb,
-    '',
-    'Instagram · DE',
-    instagram,
-    '',
-    'Google Ads · DE',
-    'Headline: '+googleHeadline,
-    'Description: '+googleDescription,
-    'Final URL: '+url,
-    '',
-    'TikTok · DE',
-    tiktok,
-    '',
-    'Deutsche Werbetexte. Entwürfe – keine Anzeige und kein Budget wurde aktiviert.'
-  ].join('\n');
-}
-function registerTelegramBot(app,{env=process.env,getStatus,findProduct,searchProducts,generateBanner,createBannerVideo,createLocalTestVideo,uploadSelectedBanner,bannerEstimateUSD=0.07}={}) {
-  const pendingBanners=new Map();
-  let memoryPool=null;
+function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo}={}) {  let memoryPool=null;
   let memoryReady=Promise.resolve(false);
   if(env.DATABASE_URL) {
     try {
@@ -193,120 +174,26 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,searchPr
       return false;
     }
   };
-  const isCzech=message=>/[ěščřžýáíéůúďťň]/i.test(message)||/\b(?:udělej|prosím|chci|vytvoř|plakát|reklamu|fotky|produkt|můžeš|jak|co|potřebuji)\b/i.test(message);
-  const startBannerPreview=async(chatId,term,knownProduct=null,lang='cs')=>{
-    if(typeof generateBanner!=='function'){await send(chatId,lang==='cs'?'Generování plakátů není v tomto nasazení dostupné.':'Die Banner-Erstellung ist in diesem Deployment nicht verfügbar.');return false;}
-    const product=knownProduct||await findProduct?.(term);
-    if(!product){await send(chatId,lang==='cs'?'Produkt nebyl v Shopify jednoznačně nalezen. Zkontroluji podobné aktivní produkty.':'Das Produkt wurde in Shopify nicht eindeutig gefunden. Ich suche ähnliche aktive Produkte.');return false;}
-    const tags=(product.tags||[]).map(t=>String(t).trim().toLowerCase());
-    const blocked=tags.find(t=>t==='homestro-ai-rejected'||t==='homestro-qa-rejected');
-    if(blocked){await send(chatId,lang==='cs'?'Produkt „'+product.title+'“ je zablokovaný štítkem '+blocked+'. Reklamu ani plakáty nevytvořím.':'Produkt „'+product.title+'“ ist durch das Tag '+blocked+' gesperrt. Es werden keine Werbemittel erstellt.');return false;}
-    if(product.status!=='ACTIVE'){await send(chatId,lang==='cs'?'Produkt „'+product.title+'“ není v Shopify aktivní (stav: '+String(product.status||'neznámý')+').':'Das Produkt „'+product.title+'“ ist in Shopify nicht aktiv (Status: '+String(product.status||'unbekannt')+').');return false;}
-    if(!product.featuredImage?.url){await send(chatId,lang==='cs'?'Produkt „'+product.title+'“ nemá ověřenou hlavní fotografii Shopify. Plakáty nelze bezpečně vytvořit.':'Für „'+product.title+'“ fehlt ein verifiziertes Shopify-Hauptbild.');return false;}
-    const variants=product.variants?.nodes||[];
-    const inStock=variants.some(v=>Number(v.inventoryQuantity)>0);
-    if(!inStock){await send(chatId,lang==='cs'?'Produkt „'+product.title+'“ nemá žádnou variantu skladem. Marketingový návrh proto nevytvořím.':'Für „'+product.title+'“ ist keine Variante auf Lager.');return false;}
-    const id=require('node:crypto').randomUUID().replace(/-/g,'').slice(0,12);
-    pendingBanners.set(id,{product,createdAt:Date.now(),confirmed:false,generationAttempted:false,language:lang});
-    const variant=variants.find(v=>Number(v.inventoryQuantity)>0)||variants[0];
-    const price=variant?.price?Number(variant.price).toLocaleString('de-DE',{style:'currency',currency:'EUR'}):'Preis nicht verfügbar';
-    const estimate=Number(bannerEstimateUSD);
-    const cost=Number.isFinite(estimate)?estimate.toFixed(2):'0.07';
-    const lead=lang==='cs'?'Produkt nalezen a ověřen v Shopify.':'Produkt in Shopify gefunden und geprüft.';
-    const approval=lang==='cs'?'Po kliknutí se spustí placená AI generace šesti navazujících fotek. Video se sestaví lokálně bez dalších nákladů OpenAI. Shopify se změní až po tvém následném výběru nebo potvrzení karuselu.':'Mit dem Klick startest du die kostenpflichtige KI-Erstellung von sechs zusammenhängenden Bildern. Das Video wird lokal ohne zusätzliche OpenAI-Kosten erstellt. Shopify wird erst nach deiner anschließenden Auswahl oder Karussell-Freigabe geändert.';
-    const button=lang==='cs'?'🎨 Vygenerovat 6 profi fotek + Video (cca 0,14 $)':'🎨 6 Profi-Fotos + Video generieren (ca. 0,14 $)';
-    const productInfo=lang==='cs'?'Produkt: '+product.title+'\nCena: '+price+'\nShopify: ACTIVE · hlavní fotka ověřena · skladem':'Produkt: '+product.title+'\nPreis: '+price+'\nShopify: ACTIVE · Hauptbild geprüft · auf Lager';
-    const costLine=lang==='cs'?'Odhad AI nákladů za 6 fotorealistických scén: cca $':'Geschätzte KI-Kosten für 6 fotorealistische Szenen: ca. $';
-    await send(chatId,lead+'\n\n'+productInfo+'\n\n'+adDraft(product)+'\n\n'+costLine+cost+'.\n'+approval,{inline_keyboard:[[{text:button,callback_data:'banner_generate:'+id}]]});
-    return true;
-  };
-  const generateApprovedBanner=async(chatId,id,item)=>{
-    const lang=item.language||'cs';
-    if(Date.now()-item.createdAt>30*60*1000){pendingBanners.delete(id);await send(chatId,lang==='cs'?'Potvrzení vypršelo. Pošli znovu název produktu.':'Die Freigabe ist abgelaufen. Bitte sende den Produktnamen erneut.');return;}
-    if(item.generating){await send(chatId,lang==='cs'?'Generování šesti fotek už probíhá.':'Die sechs Fotos werden bereits erstellt.');return;}
-    if(item.generationAttempted){await send(chatId,lang==='cs'?'Generování už bylo jednou spuštěno. Nebudu opakovat placený požadavek.':'Die kostenpflichtige Generierung wurde bereits gestartet und wird nicht wiederholt.');return;}
-    item.generationAttempted=true;item.generating=true;
-    try{
-      const result=await generateBanner({product:item.product});
-      const variants=Array.isArray(result?.variants)?result.variants:[];
-      if(variants.length!==6||variants.some(v=>!Buffer.isBuffer(v.buffer)))throw new Error('BANNER_SIX_SCENES_REQUIRED');
-      item.generating=false;item.confirmed=true;item.variants=variants;
-      for(let i=0;i<variants.length;i++){
-        const variant=variants[i];
-        await sendPhoto(chatId,variant.buffer,'HOMESTRO · SZENE '+(i+1)+'/6 · '+['HOOK','LIFESTYLE','DETAIL','BENEFIT','STIMMUNG','CALL TO ACTION'][i]+'\n'+item.product.title+'\n'+(i===0?'ab '+result.price+' € | ':'')+'homestro.de',{inline_keyboard:[[{text:'Vybrat '+(i+1),callback_data:'banner_select:'+id+':'+i}]]});
-      }
-      try {
-        if(typeof createBannerVideo!=='function')throw new Error('BANNER_VIDEO_ENCODER_UNAVAILABLE');
-        const video=await createBannerVideo({variants});
-        item.video=video;
-        const keyboard={inline_keyboard:[
-          [{text:'🎠 Nahrát všech 6 fotek jako Karusel do Shopify',callback_data:'banner_carousel:'+id}],
-          [{text:'Vybrat 1',callback_data:'banner_select:'+id+':0'},{text:'Vybrat 2',callback_data:'banner_select:'+id+':1'},{text:'Vybrat 3',callback_data:'banner_select:'+id+':2'}],
-          [{text:'Vybrat 4',callback_data:'banner_select:'+id+':3'},{text:'Vybrat 5',callback_data:'banner_select:'+id+':4'},{text:'Vybrat 6',callback_data:'banner_select:'+id+':5'}]
-        ]};
-        await sendVideo(chatId,video,'HOMESTRO · 6 SCENEN · 15 SEKUND · '+item.product.title,keyboard);
-      } catch(videoError) {
-        console.warn('[telegram] BANNER_VIDEO_FAILED '+String(videoError?.message||'FAILED'));
-        await send(chatId,lang==='cs'?'Šest fotek je hotových, ale video se nepodařilo sestavit: '+String(videoError?.message||'VIDEO_FAILED')+'. Fotky můžeš nahrát jednotlivě nebo jako karusel.':'Sechs Fotos sind fertig, aber das Video konnte nicht erstellt werden: '+String(videoError?.message||'VIDEO_FAILED')+'. Du kannst die Bilder einzeln oder als Karussell hochladen.',{inline_keyboard:[[{text:'🎠 Nahrát všech 6 fotek jako Karusel do Shopify',callback_data:'banner_carousel:'+id}]]});
-      }
-      await send(chatId,lang==='cs'?'Všech 6 scén je hotových. Video je sestavené lokálně. Vyber jednu fotku pro hlavní pozici nebo nahraj celý karusel.':'Alle sechs Szenen sind fertig. Das Video wurde lokal erstellt. Wähle ein Bild als Titelbild oder lade das gesamte Karussell hoch.');
-    }catch(error){item.generating=false;console.warn('[telegram] BANNER_GENERATION_FAILED '+String(error?.message||'FAILED'));await send(chatId,(lang==='cs'?'Generování plakátů selhalo: ':'Die Banner-Erstellung ist fehlgeschlagen: ')+String(error?.message||'BANNER_GENERATION_FAILED')+'.');}
-  };
   app.post('/webhooks/telegram',async(req,res)=>{
     if(req.get('x-telegram-bot-api-secret-token')!==secret)return res.sendStatus(401);
     const message=req.body?.message;
     res.sendStatus(200);
     const callback=req.body?.callback_query;
-    if(callback?.message?.chat?.id&&typeof callback.data==='string'){
-      const callbackChatId=String(callback.message.chat.id),data=callback.data;
+    if(callback?.message?.chat?.id&&typeof callback.data==='string') {
+      const callbackChatId=String(callback.message.chat.id);
       void (async()=>{
-        if(configuredChat&&callbackChatId!==configuredChat)return;
+        if(!configuredChat||callbackChatId===configuredChat)await send(callbackChatId,'Shopify-Funktionen sind deaktiviert. Sende ein Arbeitsfoto oder eine kurze Beschreibung für MS Handwerk & Service.');
         await telegramApi(token,'answerCallbackQuery',{callback_query_id:callback.id});
-        const [action,id,indexText]=data.split(':');
-        const item=pendingBanners.get(id);
-        if(!item){await send(callbackChatId,'Dieser Banner-Entwurf ist abgelaufen. Bitte /banner erneut senden.');return;}
-        if(action==='banner_generate'){
-          await generateApprovedBanner(callbackChatId,id,item);
-          return;
-        }
-        if(action==='banner_carousel'){
-          if(!item.confirmed||!Array.isArray(item.variants)||item.variants.length!==6){await send(callbackChatId,'Sechs freigegebene Bilder sind nicht verfügbar.');return;}
-          if(item.uploading){await send(callbackChatId,'Der Shopify-Upload läuft bereits.');return;}
-          if(typeof uploadBannerCarousel!=='function'){await send(callbackChatId,'Shopify-Karussell-Upload ist in diesem Deployment nicht verfügbar.');return;}
-          item.uploading=true;
-          try{
-            const result=await uploadBannerCarousel({product:item.product,variants:item.variants});
-            await send(callbackChatId,'Shopify-Karussell erfolgreich hochgeladen und Reihenfolge 1–6 verifiziert. Produkt: '+item.product.title+'\\n'+(result.urls||[]).join('\\n'));
-            pendingBanners.delete(id);
-          }catch(error){item.uploading=false;await send(callbackChatId,'Karussell-Upload fehlgeschlagen: '+String(error?.message||'SHOPIFY_CAROUSEL_UPLOAD_FAILED')+'. Es wurde nichts veröffentlicht.');}
-          return;
-        }
-        if(action==='banner_select'){
-          const index=Number(indexText);
-          const variant=item.variants?.[index];
-          if(!Number.isInteger(index)||!variant?.buffer){await send(callbackChatId,'Diese Banner-Variante ist nicht verfügbar.');return;}
-          if(item.uploading){await send(callbackChatId,'Der Shopify-Upload läuft bereits.');return;}
-          if(typeof uploadSelectedBanner!=='function'){await send(callbackChatId,'Shopify-Upload ist in diesem Deployment nicht verfügbar.');return;}
-          item.uploading=true;
-          try{
-            const result=await uploadSelectedBanner({product:item.product,buffer:variant.buffer,filename:variant.filename});
-            await send(callbackChatId,'Shopify-Upload erfolgreich. Variante '+(index+1)+' ist jetzt das erste Hauptbild von „'+item.product.title+'“.\n'+(result.url||''));
-            pendingBanners.delete(id);
-          }catch(error){item.uploading=false;await send(callbackChatId,'Shopify-Upload fehlgeschlagen: '+String(error?.message||'SHOPIFY_UPLOAD_FAILED')+'. Es wurde keine Veröffentlichung ausgelöst.');}
-          return;
-        }
-        if(action==='banner_retry'){
-          await send(callbackChatId,'Die drei Varianten sind bereits erstellt. Wähle bitte Variante 1, 2 oder 3. Eine neue Generierung ist nicht erforderlich.');
-          return;
-        }
-      })().catch(error=>console.warn('[telegram] BANNER_CALLBACK_FAILED '+String(error?.message||'FAILED')));
+      })().catch(error=>console.warn('[telegram] CALLBACK_IGNORED '+String(error?.message||'FAILED')));
       return;
     }
-    if(!message?.chat?.id||typeof message.text!=='string') {
-      console.log('[telegram] UPDATE_IGNORED '+JSON.stringify({hasMessage:Boolean(message),hasText:typeof message?.text==='string'}));
+    const hasText=typeof message?.text==='string'&&message.text.trim().length>0;
+    const hasPhoto=Array.isArray(message?.photo)&&message.photo.length>0;
+    if(!message?.chat?.id||(!hasText&&!hasPhoto)) {
+      console.log('[telegram] UPDATE_IGNORED '+JSON.stringify({hasMessage:Boolean(message),hasText,hasPhoto}));
       return;
     }
-    const chatId=String(message.chat.id),text=message.text.trim();
+    const chatId=String(message.chat.id),text=(hasText?message.text:(message.caption||'')).trim();
     const commandForLog=text.split(/\s+/)[0].split('@')[0].toLowerCase();
     const chatAuthorized=!configuredChat||chatId===configuredChat;
     console.log('[telegram] MESSAGE_RECEIVED '+JSON.stringify({command:commandForLog,chatAuthorized,textLength:text.length}));
@@ -322,7 +209,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,searchPr
       const command=text.split(/\s+/)[0].split('@')[0].toLowerCase();
       const splitAt=text.indexOf(' '),argument=splitAt<0?'':text.slice(splitAt+1).trim();
       if(['/start','/help'].includes(command)) {
-        await send(chatId,'Homestro Marketing-Assistent\nNapiš jednoduše název produktu nebo požadavek česky či německy – například „Erazer XP6“ nebo „udělej marketing na Erazer XP6“. Najdu produkt, připravím německé texty pro Facebook a Instagram a nabídnu tlačítko pro šest AI fotek a video. Placená generace se spustí až po kliknutí.\n/report – stav pilota\n/inzerat – Kleinanzeigen návrhy pro MS Handwerk');
+        await send(chatId,'MS Handwerk & Service · Marketing-Assistent\nSende ein Foto von einer Baustelle (mit oder ohne Text) oder beschreibe kurz die ausgeführte Arbeit. Ich analysiere das Bild und erstelle einen fertigen deutschen Facebook-/Instagram-Beitrag.\n/reklama <Thema> – Werbetext\n/report – Pilotstatus\n/inzerat – Kleinanzeigen-Entwürfe');
         return;
       }
       if(command==='/inzerat') {
@@ -370,93 +257,24 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,searchPr
         await send(chatId,statusText(status));
         return;
       }
-      if(command==='/banner') {
-        if(!argument){await send(chatId,'Verwendung: /banner Produktname oder Shopify-URL');return;}
-        await startBannerPreview(chatId,argument);
+      if(['/banner','/banner_confirm','/werbung','/facebook','/google','/tiktok'].includes(command)) {
+        await send(chatId,'Shopify-Produktmarketing ist deaktiviert. Sende ein Foto oder beschreibe eine Arbeit von MS Handwerk & Service; ich erstelle den passenden Social-Media-Beitrag.');
         return;
-      }
-      if(command==='/banner_confirm') {
-        const id=argument.trim(),item=pendingBanners.get(id);
-        if(!item){await send(chatId,'Potvrzení plakátů nebylo nalezeno nebo vypršelo. Pošli znovu název produktu.');return;}
-        await generateApprovedBanner(chatId,id,item);
-        return;
-      }
-      // Product names and marketing requests are handled before generic chat.
-      if(!command.startsWith('/')) {
-        const lang=isCzech(text)?'cs':(/[äöüß]/i.test(text)||/\b(?:hallo|guten|danke|mach|bitte|erstelle|werbung|marketing|produkt|für|fuer)\b/i.test(text)?'de':'cs');
-        const marketingIntent=/\b(?:marketing|werbung|werbeanzeige|werbefoto|reklam(?:a|u|ni|ní)|plak(?:at|át)|poster|banner|foto|fotky|bilder?|obrazek|obrázek|facebook|instagram|reklamu)\b/i.test(text);
-        const shortProductQuery=text.length<=90&&!/[?!.]{1,}/.test(text)&&text.trim().split(/\s+/).length<=6&&!/\b(?:ahoj|čau|cau|dobrý den|dobry den|děkuji|dekuji|díky|diky|prosím|prosim|hello|hi|hallo|guten morgen|guten tag|danke|wie geht|co je|jak se|jsem|jsi|jsme|jste|udělej|udelej|udělal|udelal|pamatuj|pamatuješ|pamatujes|řekni|rekni|kdo|proč|proc|jak|můžeš|muzes|potřebuji|potrebuji|ich bin|du bist|wer|warum|bitte|mach|kannst|ich möchte|ich mochte)\b/i.test(text);
-        if(marketingIntent||shortProductQuery) {
-          let productQuery=text;
-          if(marketingIntent) {
-            const afterPreposition=text.match(/\b(?:für|fuer|auf|for|von|of|na|pro|o|on|s|se)\s+(.+)$/i);
-            if(afterPreposition)productQuery=afterPreposition[1].trim();
-            else productQuery=text.replace(/^.*?\b(?:marketing|werbung|werbeanzeige|werbefoto|reklam(?:a|u|ni|ní)|plak(?:at|át)|poster|banner|foto|fotky|bilder?|obrazek|obrázek|facebook|instagram|reklamu)\b/i,'').trim();
-            productQuery=productQuery.replace(/\b(?:produkt(?:u|em)?|na|pro|für|fuer)\b/gi,' ').replace(/^[\s:,-]+|[\s?!.,]+$/g,'').trim();
-          }
-          if(productQuery) {
-            let product=null,candidates=[];
-            try{product=await findProduct?.(productQuery);}catch(error){console.warn('[telegram] NATURAL_PRODUCT_LOOKUP_FAILED '+String(error?.message||'LOOKUP_FAILED'));}
-            if(!product&&typeof searchProducts==='function') {
-              try{candidates=await searchProducts(productQuery)||[];}catch(error){console.warn('[telegram] NATURAL_PRODUCT_CANDIDATES_FAILED '+String(error?.message||'LOOKUP_FAILED'));}
-              const words=productQuery.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').split(/[^a-z0-9]+/).filter(w=>w.length>1);
-              const ranked=candidates.map(p=>{
-                const title=String(p.title||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
-                const hits=words.filter(w=>title.includes(w)).length;
-                return {product:p,score:words.length?hits/words.length:0};
-              }).sort((a,b)=>b.score-a.score);
-              if(ranked[0]?.score>=0.6)product=ranked[0].product;
-              if(!product) {
-                const suggestions=ranked.filter(x=>x.product.status==='ACTIVE'&&!(x.product.tags||[]).some(t=>['homestro-ai-rejected','homestro-qa-rejected'].includes(String(t).toLowerCase()))&&x.product.featuredImage?.url&&(x.product.variants?.nodes||[]).some(v=>Number(v.inventoryQuantity)>0)).slice(0,5).map((x,i)=>(i+1)+'. '+x.product.title).join('\n');
-                const rejected=ranked.find(x=>x.score>=0.6&&(x.product.tags||[]).some(t=>['homestro-ai-rejected','homestro-qa-rejected'].includes(String(t).toLowerCase())));
-                if(rejected) {
-                  const tag=rejected.product.tags.find(t=>['homestro-ai-rejected','homestro-qa-rejected'].includes(String(t).toLowerCase()));
-                  await send(chatId,lang==='cs'?'Produkt „'+rejected.product.title+'“ je blokovaný štítkem '+tag+'. Reklamu nevytvořím.'+(suggestions?'\n\nPět aktivních alternativ:\n'+suggestions:''):'Produkt „'+rejected.product.title+'“ ist durch das Tag '+tag+' gesperrt.'+(suggestions?'\n\nFünf aktive Alternativen:\n'+suggestions:''));
-                  return;
-                }
-                const prefix=lang==='cs'?'Produkt „'+productQuery+'“ jsem v Shopify nenašel.':'Ich habe „'+productQuery+'“ in Shopify nicht gefunden.';
-                const notFoundTail=lang==='cs'?(suggestions?'\n\nPět nejbližších aktivních produktů připravených k propagaci:\n'+suggestions:'\n\nV Shopify se nepodařilo najít vhodný aktivní produkt.'):(suggestions?'\n\nFünf passende aktive Produkte mit Bestand:\n'+suggestions:'\n\nIn Shopify wurde kein passendes aktives Produkt gefunden.');
-                await send(chatId,prefix+notFoundTail);
-                if(marketingIntent||shortProductQuery)return;
-              }
-            }
-            if(product){await startBannerPreview(chatId,productQuery,product,lang);return;}
-            if(marketingIntent)return;
-          }
-        }
       }
       let aiPrompt=text.slice(0,3000);
       if(command==='/reklama') {
-        if(!argument){await send(chatId,'Verwendung: /reklama <Produkt oder Dienstleistung>. Beispiel: /reklama Lenovo Erazer XP6 oder /reklama Möbelmontage in Kempten');return;}
-        const product=await findProduct?.(argument).catch(()=>null);
-        if(product) { await send(chatId,adDraft(product)); return; }
-        aiPrompt='Erstelle vollständige deutsche Werbeentwürfe für Facebook, Google Unternehmensprofil/Google Ads und TikTok. Thema: '+argument+'. Wenn es um MS Handwerk & Service geht: Kempten und Umgebung, Kontakt 0176 36336476, Leistungen ausschließlich: Streicharbeiten, Türen und Rahmen lackieren, Spachtelarbeiten, Schleifen und Vorbereitung, Verputzarbeiten, Ausbesserungen, Tapezierarbeiten, Kleinreparaturen, Laminat/Vinyl, Sockelleisten, Boden- und Fliesenreparaturen, Silikonfugen, Möbelaufbau, Terrassenreinigung/-verlegung, Haus- und Wohnungsrenovierungen. Verwende niemals den Begriff Malerarbeiten. Keine erfundenen Bewertungen, Preise oder Garantien. Je Kanal Hook, Haupttext, CTA; bei TikTok zusätzlich kurze Videoidee. Nur Entwürfe, nichts veröffentlichen und keine bezahlte Kampagne aktivieren.';
-      }
-      if(command==='/werbung'||command==='/facebook'||command==='/google'||command==='/tiktok') {
-        if(!argument){await send(chatId,'Bitte Produktnamen oder Shopify-URL ergänzen. Beispiel: /werbung Lenovo Erazer XP6');return;}
-        const product=await findProduct?.(argument);
-        if(!product){await send(chatId,'Kein eindeutiges aktives Shopify-Produkt gefunden. Sende den genauen Produkttitel oder die URL von homestro.de/products/...');return;}
-        const draft=adDraft(product);
-        if(command==='/facebook')await send(chatId,draft.split('Google Ads')[0].trim());
-        else if(command==='/google')await send(chatId,('GOOGLE ADS · ENTWURF · NICHT VERÖFFENTLICHT\n'+draft.split('Google Ads\n')[1].split('\n\nTikTok')[0]).trim());
-        else if(command==='/tiktok')await send(chatId,('TIKTOK · ENTWURF · NICHT VERÖFFENTLICHT\n'+draft.split('TikTok\n')[1].split('\n\nAlle drei')[0]).trim());
-        else await send(chatId,draft);
-        return;
+        if(!argument){await send(chatId,'Verwendung: /reklama <Dienstleistung oder Arbeitsbeschreibung>, z. B. /reklama Dachreinigung in Kempten');return;}
+        aiPrompt='Erstelle einen fertigen deutschen Facebook- und Instagram-Werbebeitrag für MS Handwerk & Service zum Thema: '+argument+'. Hauptleistungen: Dachreinigung, Terrassenverlegung sowie Haus- und Gartenservice. Standort Kempten und Allgäu. Keine erfundenen Preise, Bewertungen oder Garantien. CTA: Kostenlose Besichtigung anfragen – Telefon/WhatsApp 0176 36336476. Hashtags #Kempten #Allgäu #Handwerk #Dachreinigung #Terrassenbau #Gartenservice. Gib nur den fertigen Beitrag aus.';
       }
       const apiKey=String(env.OPENAI_API_KEY||'').trim();
       if(apiKey) {
         try {
-          let chatHistory=[];
+          const photoDataUrl=hasPhoto?await fetchTelegramPhotoDataUrl(token,message.photo):null;
+          const userContent=[{type:'text',text:aiPrompt||'Erstelle einen passenden Social-Media-Beitrag zu diesem Baustellenfoto.'}];
+          if(photoDataUrl)userContent.push({type:'image_url',image_url:{url:photoDataUrl}});
           if(memoryPool&&await memoryReady) {
-            try {
-              await memoryPool.query("INSERT INTO telegram_chat_memory(chat_id,role,content) VALUES($1,'user',$2)",[chatId,aiPrompt.slice(0,3000)]);
-              const history=await memoryPool.query("SELECT role,content FROM (SELECT id,role,content FROM telegram_chat_memory WHERE chat_id=$1 ORDER BY id DESC LIMIT 14) recent ORDER BY id ASC",[chatId]);
-              chatHistory=history.rows.map(row=>({role:row.role,content:row.content}));
-              chatHistory.pop(); // The current user message is appended exactly once below.
-            } catch(memoryError) {
-              console.warn('[telegram] MEMORY_READ_WRITE_FAILED '+String(memoryError?.message||'DATABASE_ERROR'));
-              chatHistory=[];
-            }
+            try { await memoryPool.query("INSERT INTO telegram_chat_memory(chat_id,role,content) VALUES($1,'user',$2)",[chatId,(hasPhoto?'[Baustellenfoto] ':'')+aiPrompt.slice(0,3000)]); }
+            catch(memoryError) { console.warn('[telegram] MEMORY_WRITE_FAILED '+String(memoryError?.message||'DATABASE_ERROR')); }
           }
           const response=await fetch('https://api.openai.com/v1/chat/completions',{
             method:'POST',
@@ -466,9 +284,8 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,searchPr
               temperature:0.3,
               max_tokens:500,
               messages:[
-                {role:'system',content:'Du bist der persönliche KI-Assistent von MS Handwerk & Service und Homestro. Feste Identität und Hierarchie: Dein Chef und Meister ist der Nutzer dieses autorisierten Telegram-Chats. Er ist Inhaber/Leiter von MS Handwerk & Service und erteilt dir Aufgaben. Du bist sein Assistent, kein Chef und kein Kunde. Nenne ihn nicht ungefragt beim Namen. MS Handwerk & Service ist sein Handwerks- und Serviceservice in Kempten (Allgäu) und Umgebung. Kontakt: 0176 36336476. Antworte immer in der Sprache der letzten Nachricht: Tschechisch auf Tschechisch, Deutsch auf Deutsch. Der Nutzer schreibt gelegentlich mit Tippfehlern, Spracherkennungsfehlern, Dialekt und gemischtem Tschechisch/Deutsch. Rekonstruiere die wahrscheinlich gemeinte Aussage aus dem Kontext; korrigiere stillschweigend offensichtliche Fehler. Wenn mehrere Bedeutungen möglich sind, stelle genau eine kurze Rückfrage statt zu raten. Beziehe dich auf den bisherigen Gesprächsverlauf und behalte Aufgaben, Entscheidungen und Fakten im Gedächtnis. Erkläre nicht, dass gewöhnliche Nachrichten unbekannte Befehle seien. Erstelle konkrete Texte und Briefings für Facebook, Google und TikTok. Bei MS Handwerk & Service: Kempten und Umgebung; erlaubte Leistungen: Streicharbeiten, Türen und Rahmen lackieren, Spachtelarbeiten, Schleifen und Vorbereitung, Verputzarbeiten, Ausbesserungen, Tapezierarbeiten, Kleinreparaturen, Laminat/Vinyl, Sockelleisten, Boden- und Fliesenreparaturen, Silikonfugen, Möbelaufbau, Terrassenreinigung/-verlegung, Haus- und Wohnungsrenovierungen. Verwende niemals den Begriff Malerarbeiten. Keine erfundenen Preise, Bewertungen, Verkäufe oder Resultate. Bezahlte Werbung bleibt gesperrt. Nur Entwürfe erstellen, niemals veröffentlichen oder Budget aktivieren. Aktuelle Geschäftszahlen nur nennen, wenn sie im Bericht geliefert werden.'},
-                ...chatHistory,
-                {role:'user',content:aiPrompt}
+                {role:'system',content:'Du bist ein erfahrener Marketing-Spezialist für MS Handwerk & Service in Kempten (Allgäu), Deutschland. Unsere Hauptleistungen sind Dachreinigung, Terrassenverlegung sowie Haus- und Gartenservice. Wenn der Nutzer ein Arbeitsfoto (mit oder ohne Bildunterschrift) oder eine kurze Beschreibung einer erledigten Arbeit sendet, analysiere das Foto und erstelle sofort einen fertigen, aufmerksamkeitsstarken Werbebeitrag für Facebook und Instagram auf Deutsch. Nur wenn ausdrücklich darum gebeten wird, schreibe auf Tschechisch. Der Beitrag enthält immer: eine überzeugende Überschrift für Hausbesitzer im Allgäu; einen kurzen, bildbezogenen Text über Qualität, Zuverlässigkeit und saubere Arbeit, ohne Details zu erfinden, die auf dem Foto oder in der Beschreibung nicht erkennbar sind; eine klare CTA „Kostenlose Besichtigung anfragen“ mit Kontakt über WhatsApp/Telefon 0176 36336476 in Kempten und Umgebung; und die Hashtags #Kempten #Allgäu #Handwerk #Dachreinigung #Terrassenbau #Gartenservice. Gib ausschließlich den fertigen kopierbaren Beitrag aus, ohne Vorrede oder Erklärungen. Erfinde keine Preise, Garantien, Kundenbewertungen oder abgeschlossenen Arbeitsschritte. Wenn das Bild die Leistung nicht eindeutig zeigt, formuliere neutral und erfinde nichts. Shopify, Homestro und Produktsuche sind für diesen Bot nicht relevant.'},
+                {role:'user',content:userContent}
               ]
             }),
             signal:AbortSignal.timeout(20000)
