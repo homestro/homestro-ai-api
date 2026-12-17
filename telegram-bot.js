@@ -172,7 +172,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
       const dl=await fetch('https://api.telegram.org/file/bot'+String(env.TELEGRAM_BOT_TOKEN)+'/'+meta.file_path);
       if(!dl.ok)throw new Error('Photo download HTTP '+dl.status);
       const bytes=Buffer.from(await dl.arrayBuffer());
-      const upload=await fetch('https://graph.facebook.com/v21.0/'+ig+'/media',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({caption:post.body,image_url:'data:image/jpeg;base64,'+bytes.toString('base64'),access_token:token})});
+      const upload=await fetch('https://graph.facebook.com/v21.0/'+ig+'/media',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({caption:post.body,image_url:'https://api.telegram.org/file/bot'+String(env.TELEGRAM_BOT_TOKEN)+'/'+meta.file_path,access_token:token})});
       const u=await upload.json();if(!upload.ok||u.error||!u.id)throw new Error(u.error?.message||'IG media create failed');
       const pub=await fetch('https://graph.facebook.com/v21.0/'+ig+'/media_publish',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({creation_id:u.id,access_token:token})});
       const p=await pub.json();if(!pub.ok||p.error)throw new Error(p.error?.message||'IG publish failed');
