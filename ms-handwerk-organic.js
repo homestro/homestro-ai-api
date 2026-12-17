@@ -110,18 +110,7 @@ function buildMarketingDrafts(focus = 'ALL') {
       title: `${serviceLabel} in ${AREA}`,
       text: assertLegalOutput(`${socialIntro}\n\n${common}`)
     },
-    {
-      channel: 'Instagram',
-      format: 'Lokaler Beitrag',
-      title: `Instagram – ${serviceLabel}`,
-      text: assertLegalOutput(`${socialIntro}\n\n${common}`)
-    },
-    {
-      channel: 'Meta Ads',
-      format: 'Lead-Anzeigentext (nur Entwurf)',
-      title: `Meta Ads – ${serviceLabel}`,
-      text: assertLegalOutput(`${socialIntro}\n\n${offering}\n\n${USP_BLOCK}\n\nRufen Sie an oder schreiben Sie per WhatsApp.\n${CONTACT}`)
-    }
+    
   ];
 
   const result = {
