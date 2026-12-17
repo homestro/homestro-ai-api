@@ -1927,6 +1927,8 @@ async function uploadBannerCarouselToShopify({product,variants}) {
 }
 void Promise.resolve(registerTelegramBot(app,{
  env:process.env,
+ msMetaBusiness,
+ googleBusiness,
  getStatus:async()=>{
   let publisher={};try{publisher=await marketingPilot.getStatus?.()||{};}catch{}
   return {
