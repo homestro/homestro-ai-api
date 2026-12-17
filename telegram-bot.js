@@ -1,7 +1,7 @@
 'use strict';
 
 const MAX_MESSAGE_LENGTH=3900;
-const clean=value=>String(value||'').replace(/<[^>]*>/g,' ').replace(/\\s+/g,' ').trim();
+const clean=value=>String(value||'').replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim();
 
 async function telegramApi(token,method,payload) {
   const body=new URLSearchParams(Object.entries(payload||{}).map(([k,v])=>[k,typeof v==='string'?v:JSON.stringify(v)]));
@@ -290,19 +290,19 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
       return;
     }
     const chatId=String(message.chat.id),text=(hasText?message.text:(message.caption||'')).trim();
-    const commandForLog=text.split(/\\s+/)[0].split('@')[0].toLowerCase();
+    const commandForLog=text.split(/\s+/)[0].split('@')[0].toLowerCase();
     const chatAuthorized=!configuredChat||chatId===configuredChat;
     console.log('[telegram] MESSAGE_RECEIVED '+JSON.stringify({command:commandForLog,chatAuthorized,textLength:text.length}));
     void (async()=>{
       if(configuredChat&&chatId!==configuredChat){await send(chatId,'Kein Zugriff auf diesen Homestro-Bot.');return;}
       if(!configuredChat) {
-        if(/^\\/(start|whoami)(?:\\s|$)/i.test(text)) {
+        if(/^\/(start|whoami)(?:\s|$)/i.test(text)) {
           await send(chatId,'Telegram-Webhook funktioniert. Deine Chat-ID lautet: '+chatId+
             '\\nTrage diese Zahl als TELEGRAM_CHAT_ID in Railway ein und starte den Dienst neu.');
         }
         return;
       }
-      const command=text.split(/\\s+/)[0].split('@')[0].toLowerCase();
+      const command=text.split(/\s+/)[0].split('@')[0].toLowerCase();
       const splitAt=text.indexOf(' '),argument=splitAt<0?'':text.slice(splitAt+1).trim();
       if(['/start','/help'].includes(command)) {
         await send(chatId,'MS Handwerk & Service · Marketing-Assistent\\nSende ein Foto von einer Baustelle (mit oder ohne Text) oder beschreibe kurz die ausgeführte Arbeit. Ich analysiere das Bild und erstelle einen fertigen deutschen Facebook-/Instagram-Beitrag.\\n/reklama <Thema> – Werbetext\\n/report – Pilotstatus\\n/inzerat – Kleinanzeigen-Entwürfe');
