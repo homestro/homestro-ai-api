@@ -335,8 +335,20 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
         return;
       }
       if(command==='/status'||command==='/report') {
-        const status=await getStatus?.()||{};
+        console.log('[telegram] REPORT_REQUESTED '+JSON.stringify({chatAuthorized:true}));
+        await send(chatId,'📊 Stav pilota ověřuji…');
+        let status={service:'homestro-ai-api-fixed-current',lastCycleStatus:'STATUS_UNAVAILABLE'};
+        try {
+          status=await Promise.race([
+            Promise.resolve().then(()=>getStatus?.()||{}),
+            new Promise(resolve=>{const timer=setTimeout(()=>resolve({service:'homestro-ai-api-fixed-current',lastCycleStatus:'STATUS_TIMEOUT',msHandwerk:{enabled:false,social:{blockers:['STATUS_QUERY_TIMEOUT']}}}),10000);timer.unref?.();})
+          ]);
+        } catch(error) {
+          console.warn('[telegram] REPORT_STATUS_FAILED '+String(error?.message||'STATUS_QUERY_FAILED'));
+          status={service:'homestro-ai-api-fixed-current',lastCycleStatus:'STATUS_QUERY_FAILED',msHandwerk:{enabled:false,social:{blockers:['STATUS_QUERY_FAILED']}}};
+        }
         await send(chatId,statusText(status));
+        console.log('[telegram] REPORT_COMPLETED '+JSON.stringify({status:status.lastCycleStatus||'OK'}));
         return;
       }
       if(['/banner','/banner_confirm','/werbung','/facebook','/google'].includes(command)) {
