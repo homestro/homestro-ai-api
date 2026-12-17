@@ -117,7 +117,7 @@ function kleinanzeigenDrafts(cycle=Math.floor(Date.now()/KLEINANZEIGEN_CYCLE_MS)
   });
 }
 
-function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo}={}) {  let memoryPool=null;
+function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo,msMetaBusiness,googleBusiness}={}) {  let memoryPool=null;
   let memoryReady=Promise.resolve(false);
   if(env.DATABASE_URL) {
     try {
@@ -133,12 +133,12 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
   } else {
     console.warn('[telegram] DURABLE_CHAT_MEMORY_DISABLED DATABASE_URL_MISSING');
   }
-  let testVideoRunning=false;\n  const pendingPosts=new Map();
+  let testVideoRunning=false;
+  const pendingPosts=new Map();
   const postKeyboard=id=>({inline_keyboard:[
-    [{text:'🚀 Schválit a zveřejnit VŠE (FB + IG + Google + TikTok)',callback_data:'publish_all:'+id}],
-    [{text:'📘 Zveřejnit na Meta (FB + IG)',callback_data:'publish_meta:'+id}],
-    [{text:'📍 Zveřejnit na Google profil',callback_data:'publish_google:'+id}],
-    [{text:'🎵 Zveřejnit na TikTok (Video)',callback_data:'publish_tiktok:'+id}],
+    [{text:'🚀 Schválit a zveřejnit (Facebook + Google)',callback_data:'publish_all:'+id}],
+    [{text:'📘 Zveřejnit pouze na Facebook',callback_data:'publish_meta:'+id}],
+    [{text:'📍 Zveřejnit pouze na Google profil',callback_data:'publish_google:'+id}],
     [{text:'🔄 Přegenerovat text',callback_data:'regen_post:'+id},{text:'❌ Zahodit',callback_data:'discard_post:'+id}]
   ]});
   const savePending=(chatId,body,photoBuffer=null,source='user',photoFileId=null)=>{
@@ -148,50 +148,37 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
     return id;
   };
   const publishMeta=async post=>{
-    const results=[];
-    const page=String(env.META_PAGE_ID||'').trim(),token=String(env.META_PAGE_ACCESS_TOKEN||'').trim();
-    if(!page)results.push('⚠️ Facebook: Chybí META_PAGE_ID v Railway');
-    else if(!token)results.push('⚠️ Facebook: Chybí META_PAGE_ACCESS_TOKEN v Railway');
-    else if(!post.photoBuffer)results.push('⚠️ Facebook: K publikaci je potřeba fotografie');
-    else try{
-      const meta=await telegramApi(String(env.TELEGRAM_BOT_TOKEN),'getFile',{file_id:post.photoFileId});
-      const dl=await fetch('https://api.telegram.org/file/bot'+String(env.TELEGRAM_BOT_TOKEN)+'/'+meta.file_path);
-      if(!dl.ok)throw new Error('Telegram photo download HTTP '+dl.status);
-      const form=new FormData();form.append('caption',post.body);form.append('access_token',token);
-      form.append('source',new Blob([post.photoBuffer],{type:'image/jpeg'}),'ms-handwerk.jpg');
-      const resp=await fetch('https://graph.facebook.com/v21.0/'+page+'/photos',{method:'POST',body:form});
-      const data=await resp.json();if(!resp.ok||data.error)throw new Error(data.error?.message||'Meta API error');
-      results.push('✅ Facebook: Zveřejněno ('+(data.id||data.post_id||'OK')+')');
-    }catch(e){results.push('❌ Facebook: '+String(e.message||'API chyba').slice(0,250));}
-    const ig=String(env.META_IG_USER_ID||'').trim();
-    if(!ig)results.push('⚠️ Instagram: Chybí META_IG_USER_ID v Railway');
-    else if(!token)results.push('⚠️ Instagram: Chybí META_PAGE_ACCESS_TOKEN v Railway');
-    else if(!post.photoBuffer)results.push('⚠️ Instagram: K publikaci je potřeba fotografie');
-    else try{
-      const meta=await telegramApi(String(env.TELEGRAM_BOT_TOKEN),'getFile',{file_id:post.photoFileId});
-      const dl=await fetch('https://api.telegram.org/file/bot'+String(env.TELEGRAM_BOT_TOKEN)+'/'+meta.file_path);
-      if(!dl.ok)throw new Error('Photo download HTTP '+dl.status);
-      const bytes=Buffer.from(await dl.arrayBuffer());
-      const upload=await fetch('https://graph.facebook.com/v21.0/'+ig+'/media',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({caption:post.body,image_url:'https://api.telegram.org/file/bot'+String(env.TELEGRAM_BOT_TOKEN)+'/'+meta.file_path,access_token:token})});
-      const u=await upload.json();if(!upload.ok||u.error||!u.id)throw new Error(u.error?.message||'IG media create failed');
-      const pub=await fetch('https://graph.facebook.com/v21.0/'+ig+'/media_publish',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({creation_id:u.id,access_token:token})});
-      const p=await pub.json();if(!pub.ok||p.error)throw new Error(p.error?.message||'IG publish failed');
-      results.push('✅ Instagram: Zveřejněno ('+(p.id||'OK')+')');
-    }catch(e){results.push('❌ Instagram: '+String(e.message||'API chyba').slice(0,250));}
-    return results;
+    if(!msMetaBusiness)return ['❌ Facebook: MS-samostatný Meta publisher není dostupný'];
+    try{
+      const queued=await msMetaBusiness.queue({
+        localSocial:{text:post.body},
+        googleBusinessProfile:{link:'https://ms-handwerkservice.de/?utm_source=facebook&utm_medium=organic&utm_campaign=telegram'}
+      },[]);
+      const result=await msMetaBusiness.tick();
+      const outcome=(result.outcomes||[]).find(x=>x.channel==='facebook');
+      if(outcome?.status==='published'&&outcome.permalink)return ['✅ Facebook MS: potvrzeno ('+outcome.permalink+')'];
+      if(outcome?.status==='verification_pending'||outcome?.status==='recovery_required')return ['⚠️ Facebook MS: odeslání nejisté, příspěvek je zablokován proti duplicitnímu opakování. ID '+queued.queued?.[0]?.id];
+      if(outcome?.status==='failed')return ['❌ Facebook MS: publikace selhala.'];
+      return ['⏳ Facebook MS: zařazeno do fronty; worker zatím nepotvrdil zveřejnění. ID '+(queued.queued?.[0]?.id||'n/a')];
+    }catch(e){return ['❌ Facebook MS: '+String(e.code||e.message||'PUBLISH_FAILED').slice(0,180)];}
   };
   const publishGoogle=async post=>{
-    const results=[],account=String(env.GOOGLE_BUSINESS_ACCOUNT_ID||'').trim(),location=String(env.GOOGLE_LOCATION_ID||'').trim();
-    for(const [key,val] of [['GOOGLE_BUSINESS_ACCOUNT_ID',account],['GOOGLE_LOCATION_ID',location],['GOOGLE_REFRESH_TOKEN',env.GOOGLE_REFRESH_TOKEN],['GOOGLE_CLIENT_ID',env.GOOGLE_CLIENT_ID],['GOOGLE_CLIENT_SECRET',env.GOOGLE_CLIENT_SECRET]])if(!String(val||'').trim())return ['⚠️ Google: Chybí '+key+' v Railway'];
+    if(!googleBusiness)return ['❌ Google: MS Google publisher není dostupný'];
     try{
-      const tokenResp=await fetch('https://oauth2.googleapis.com/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({client_id:env.GOOGLE_CLIENT_ID,client_secret:env.GOOGLE_CLIENT_SECRET,refresh_token:env.GOOGLE_REFRESH_TOKEN,grant_type:'refresh_token'})});
-      const td=await tokenResp.json();if(!tokenResp.ok||!td.access_token)throw new Error(td.error_description||td.error||'OAuth refresh failed');
-      const url='https://mybusiness.googleapis.com/v4/accounts/'+account+'/locations/'+location+'/localPosts';
-      const resp=await fetch(url,{method:'POST',headers:{Authorization:'Bearer '+td.access_token,'Content-Type':'application/json'},body:JSON.stringify({languageCode:'de',summary:post.body,callToAction:{actionType:'CALL',url:'tel:+4917636336476'},topicType:'STANDARD'})});
-      const data=await resp.json();if(!resp.ok)throw new Error(data.error?.message||'Google Local Post API error');
-      results.push('✅ Google Profil: Zveřejněno');
-    }catch(e){results.push('❌ Google: '+String(e.message||'API chyba').slice(0,250));}
-    return results;
+      const queued=await googleBusiness.queue({
+        service:'Haus- und Wohnungsservice',
+        city:'Kempten',
+        googleBusinessProfile:{
+          text:post.body,
+          link:'https://ms-handwerkservice.de/?utm_source=google&utm_medium=organic&utm_campaign=telegram'
+        }
+      });
+      const result=await googleBusiness.tick();
+      if(result.status==='published'&&result.remoteName)return ['✅ Google Unternehmensprofil MS: potvrzeno ('+result.remoteName+')'];
+      if(result.status==='verification_pending'||result.status==='recovery_required')return ['⚠️ Google MS: odeslání čeká na ověření; opakované odeslání je zablokováno. ID '+queued.id];
+      if(result.status==='failed')return ['❌ Google MS: publikace selhala.'];
+      return ['⏳ Google MS: zařazeno do fronty; worker zatím nepotvrdil zveřejnění. ID '+queued.id];
+    }catch(e){return ['❌ Google MS: '+String(e.code||e.message||'PUBLISH_FAILED').slice(0,180)];}
   };
   const publishTikTok=async post=>{
     if(!env.TIKTOK_ACCESS_TOKEN)return ['⚠️ TikTok: Chybí TIKTOK_ACCESS_TOKEN v Railway'];
@@ -216,7 +203,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
     let results=[];
     if(target==='publish_all'||target==='publish_meta')results.push(...await publishMeta(post));
     if(target==='publish_all'||target==='publish_google')results.push(...await publishGoogle(post));
-    if(target==='publish_all'||target==='publish_tiktok')results.push(...await publishTikTok(post));
+    if(target==='publish_tiktok')results.push('⏸ TikTok je pro MS Handwerk vypnutý. Aktuální kanály: Facebook + Google.');
     return 'VÝSLEDEK PUBLIKOVÁNÍ · MS HANDWERK & SERVICE\n'+results.join('\n');
   };
   const approvalKeyboard=postKeyboard;
