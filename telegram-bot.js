@@ -113,41 +113,7 @@ function kleinanzeigenDrafts(cycle=Math.floor(Date.now()/KLEINANZEIGEN_CYCLE_MS)
   });
 }
 
-function adDraft(product) {
-  const title=clean(product.title).slice(0,140);
-  const url=product.onlineStoreUrl||('https://homestro.de/products/'+product.handle);
-  const variant=(product.variants?.nodes||[]).find(v=>Number(v.inventoryQuantity)>0)||
-    (product.variants?.nodes||[]).find(v=>Number(v.price)>0);
-  const price=variant?.price?Number(variant.price).toLocaleString('de-DE',{style:'currency',currency:'EUR'}):'';
-  const priceLine=price?' Ab '+price+'.':'';
-  const fb='Neu bei Homestro: '+title+'.'+priceLine+'\nJetzt im Shop ansehen: '+url;
-  const instagram='Ein echtes Highlight für deinen Alltag: '+title+'.'+priceLine+'\nEntdecke das Produkt jetzt bei Homestro. Link im Shop: '+url+'\n#Homestro #Wohnen #Alltag';
-  const googleHeadline=title.length<=30?title:title.slice(0,27).replace(/\s+\S*$/,'')+'…';
-  const googleDescription=('Entdecke '+title+' bei Homestro. Details und Verfügbarkeit im Shop.').slice(0,90);
-  const tiktok='Schon entdeckt? '+title+'.'+priceLine+'\nMehr erfahren: '+url;
-  return [
-    'WERBUNG-ENTWÜRFE · NICHT VERÖFFENTLICHT',
-    '',
-    'Facebook · DE',
-    fb,
-    '',
-    'Instagram · DE',
-    instagram,
-    '',
-    'Google Ads · DE',
-    'Headline: '+googleHeadline,
-    'Description: '+googleDescription,
-    'Final URL: '+url,
-    '',
-    'TikTok · DE',
-    tiktok,
-    '',
-    'Deutsche Werbetexte. Entwürfe – keine Anzeige und kein Budget wurde aktiviert.'
-  ].join('\n');
-}
-function registerTelegramBot(app,{env=process.env,getStatus,findProduct,searchProducts,generateBanner,createBannerVideo,createLocalTestVideo,uploadSelectedBanner,bannerEstimateUSD=0.07}={}) {
-  const pendingBanners=new Map();
-  let memoryPool=null;
+function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo}={}) {  let memoryPool=null;
   let memoryReady=Promise.resolve(false);
   if(env.DATABASE_URL) {
     try {
@@ -207,65 +173,6 @@ function registerTelegramBot(app,{env=process.env,getStatus,findProduct,searchPr
       console.warn('[telegram] SEND_FAILED '+String(error?.message||'SEND_FAILED'));
       return false;
     }
-  };
-  const isCzech=message=>/[ěščřžýáíéůúďťň]/i.test(message)||/\b(?:udělej|prosím|chci|vytvoř|plakát|reklamu|fotky|produkt|můžeš|jak|co|potřebuji)\b/i.test(message);
-  const startBannerPreview=async(chatId,term,knownProduct=null,lang='cs')=>{
-    if(typeof generateBanner!=='function'){await send(chatId,lang==='cs'?'Generování plakátů není v tomto nasazení dostupné.':'Die Banner-Erstellung ist in diesem Deployment nicht verfügbar.');return false;}
-    const product=knownProduct||await findProduct?.(term);
-    if(!product){await send(chatId,lang==='cs'?'Produkt nebyl v Shopify jednoznačně nalezen. Zkontroluji podobné aktivní produkty.':'Das Produkt wurde in Shopify nicht eindeutig gefunden. Ich suche ähnliche aktive Produkte.');return false;}
-    const tags=(product.tags||[]).map(t=>String(t).trim().toLowerCase());
-    const blocked=tags.find(t=>t==='homestro-ai-rejected'||t==='homestro-qa-rejected');
-    if(blocked){await send(chatId,lang==='cs'?'Produkt „'+product.title+'“ je zablokovaný štítkem '+blocked+'. Reklamu ani plakáty nevytvořím.':'Produkt „'+product.title+'“ ist durch das Tag '+blocked+' gesperrt. Es werden keine Werbemittel erstellt.');return false;}
-    if(product.status!=='ACTIVE'){await send(chatId,lang==='cs'?'Produkt „'+product.title+'“ není v Shopify aktivní (stav: '+String(product.status||'neznámý')+').':'Das Produkt „'+product.title+'“ ist in Shopify nicht aktiv (Status: '+String(product.status||'unbekannt')+').');return false;}
-    if(!product.featuredImage?.url){await send(chatId,lang==='cs'?'Produkt „'+product.title+'“ nemá ověřenou hlavní fotografii Shopify. Plakáty nelze bezpečně vytvořit.':'Für „'+product.title+'“ fehlt ein verifiziertes Shopify-Hauptbild.');return false;}
-    const variants=product.variants?.nodes||[];
-    const inStock=variants.some(v=>Number(v.inventoryQuantity)>0);
-    if(!inStock){await send(chatId,lang==='cs'?'Produkt „'+product.title+'“ nemá žádnou variantu skladem. Marketingový návrh proto nevytvořím.':'Für „'+product.title+'“ ist keine Variante auf Lager.');return false;}
-    const id=require('node:crypto').randomUUID().replace(/-/g,'').slice(0,12);
-    pendingBanners.set(id,{product,createdAt:Date.now(),confirmed:false,generationAttempted:false,language:lang});
-    const variant=variants.find(v=>Number(v.inventoryQuantity)>0)||variants[0];
-    const price=variant?.price?Number(variant.price).toLocaleString('de-DE',{style:'currency',currency:'EUR'}):'Preis nicht verfügbar';
-    const estimate=Number(bannerEstimateUSD);
-    const cost=Number.isFinite(estimate)?estimate.toFixed(2):'0.07';
-    const lead=lang==='cs'?'Produkt nalezen a ověřen v Shopify.':'Produkt in Shopify gefunden und geprüft.';
-    const approval=lang==='cs'?'Po kliknutí se spustí placená AI generace šesti navazujících fotek. Video se sestaví lokálně bez dalších nákladů OpenAI. Shopify se změní až po tvém následném výběru nebo potvrzení karuselu.':'Mit dem Klick startest du die kostenpflichtige KI-Erstellung von sechs zusammenhängenden Bildern. Das Video wird lokal ohne zusätzliche OpenAI-Kosten erstellt. Shopify wird erst nach deiner anschließenden Auswahl oder Karussell-Freigabe geändert.';
-    const button=lang==='cs'?'🎨 Vygenerovat 6 profi fotek + Video (cca 0,14 $)':'🎨 6 Profi-Fotos + Video generieren (ca. 0,14 $)';
-    const productInfo=lang==='cs'?'Produkt: '+product.title+'\nCena: '+price+'\nShopify: ACTIVE · hlavní fotka ověřena · skladem':'Produkt: '+product.title+'\nPreis: '+price+'\nShopify: ACTIVE · Hauptbild geprüft · auf Lager';
-    const costLine=lang==='cs'?'Odhad AI nákladů za 6 fotorealistických scén: cca $':'Geschätzte KI-Kosten für 6 fotorealistische Szenen: ca. $';
-    await send(chatId,lead+'\n\n'+productInfo+'\n\n'+adDraft(product)+'\n\n'+costLine+cost+'.\n'+approval,{inline_keyboard:[[{text:button,callback_data:'banner_generate:'+id}]]});
-    return true;
-  };
-  const generateApprovedBanner=async(chatId,id,item)=>{
-    const lang=item.language||'cs';
-    if(Date.now()-item.createdAt>30*60*1000){pendingBanners.delete(id);await send(chatId,lang==='cs'?'Potvrzení vypršelo. Pošli znovu název produktu.':'Die Freigabe ist abgelaufen. Bitte sende den Produktnamen erneut.');return;}
-    if(item.generating){await send(chatId,lang==='cs'?'Generování šesti fotek už probíhá.':'Die sechs Fotos werden bereits erstellt.');return;}
-    if(item.generationAttempted){await send(chatId,lang==='cs'?'Generování už bylo jednou spuštěno. Nebudu opakovat placený požadavek.':'Die kostenpflichtige Generierung wurde bereits gestartet und wird nicht wiederholt.');return;}
-    item.generationAttempted=true;item.generating=true;
-    try{
-      const result=await generateBanner({product:item.product});
-      const variants=Array.isArray(result?.variants)?result.variants:[];
-      if(variants.length!==6||variants.some(v=>!Buffer.isBuffer(v.buffer)))throw new Error('BANNER_SIX_SCENES_REQUIRED');
-      item.generating=false;item.confirmed=true;item.variants=variants;
-      for(let i=0;i<variants.length;i++){
-        const variant=variants[i];
-        await sendPhoto(chatId,variant.buffer,'HOMESTRO · SZENE '+(i+1)+'/6 · '+['HOOK','LIFESTYLE','DETAIL','BENEFIT','STIMMUNG','CALL TO ACTION'][i]+'\n'+item.product.title+'\n'+(i===0?'ab '+result.price+' € | ':'')+'homestro.de',{inline_keyboard:[[{text:'Vybrat '+(i+1),callback_data:'banner_select:'+id+':'+i}]]});
-      }
-      try {
-        if(typeof createBannerVideo!=='function')throw new Error('BANNER_VIDEO_ENCODER_UNAVAILABLE');
-        const video=await createBannerVideo({variants});
-        item.video=video;
-        const keyboard={inline_keyboard:[
-          [{text:'🎠 Nahrát všech 6 fotek jako Karusel do Shopify',callback_data:'banner_carousel:'+id}],
-          [{text:'Vybrat 1',callback_data:'banner_select:'+id+':0'},{text:'Vybrat 2',callback_data:'banner_select:'+id+':1'},{text:'Vybrat 3',callback_data:'banner_select:'+id+':2'}],
-          [{text:'Vybrat 4',callback_data:'banner_select:'+id+':3'},{text:'Vybrat 5',callback_data:'banner_select:'+id+':4'},{text:'Vybrat 6',callback_data:'banner_select:'+id+':5'}]
-        ]};
-        await sendVideo(chatId,video,'HOMESTRO · 6 SCENEN · 15 SEKUND · '+item.product.title,keyboard);
-      } catch(videoError) {
-        console.warn('[telegram] BANNER_VIDEO_FAILED '+String(videoError?.message||'FAILED'));
-        await send(chatId,lang==='cs'?'Šest fotek je hotových, ale video se nepodařilo sestavit: '+String(videoError?.message||'VIDEO_FAILED')+'. Fotky můžeš nahrát jednotlivě nebo jako karusel.':'Sechs Fotos sind fertig, aber das Video konnte nicht erstellt werden: '+String(videoError?.message||'VIDEO_FAILED')+'. Du kannst die Bilder einzeln oder als Karussell hochladen.',{inline_keyboard:[[{text:'🎠 Nahrát všech 6 fotek jako Karusel do Shopify',callback_data:'banner_carousel:'+id}]]});
-      }
-      await send(chatId,lang==='cs'?'Všech 6 scén je hotových. Video je sestavené lokálně. Vyber jednu fotku pro hlavní pozici nebo nahraj celý karusel.':'Alle sechs Szenen sind fertig. Das Video wurde lokal erstellt. Wähle ein Bild als Titelbild oder lade das gesamte Karussell hoch.');
-    }catch(error){item.generating=false;console.warn('[telegram] BANNER_GENERATION_FAILED '+String(error?.message||'FAILED'));await send(chatId,(lang==='cs'?'Generování plakátů selhalo: ':'Die Banner-Erstellung ist fehlgeschlagen: ')+String(error?.message||'BANNER_GENERATION_FAILED')+'.');}
   };
   app.post('/webhooks/telegram',async(req,res)=>{
     if(req.get('x-telegram-bot-api-secret-token')!==secret)return res.sendStatus(401);
