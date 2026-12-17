@@ -365,7 +365,8 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
       const apiKey=String(env.OPENAI_API_KEY||'').trim();
       if(apiKey) {
         try {
-          const photoDataUrl=hasPhoto?await fetchTelegramPhotoDataUrl(token,message.photo):null;\n          const photoBuffer=photoDataUrl?Buffer.from(photoDataUrl.split(',')[1],'base64'):null;
+          const photoDataUrl=hasPhoto?await fetchTelegramPhotoDataUrl(token,message.photo):null;
+          const photoBuffer=photoDataUrl?Buffer.from(photoDataUrl.split(',')[1],'base64'):null;
           const userContent=[{type:'text',text:aiPrompt||'Erstelle einen passenden Social-Media-Beitrag zu diesem Baustellenfoto.'}];
           if(photoDataUrl)userContent.push({type:'image_url',image_url:{url:photoDataUrl}});
           if(memoryPool&&await memoryReady) {
