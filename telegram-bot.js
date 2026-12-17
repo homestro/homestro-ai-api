@@ -1,7 +1,7 @@
 'use strict';
 
 const MAX_MESSAGE_LENGTH=3900;
-const clean=value=>String(value||'').replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim();
+const clean=value=>String(value||'').replace(/<[^>]*>/g,' ').replace(/\\s+/g,' ').trim();
 
 async function telegramApi(token,method,payload) {
   const body=new URLSearchParams(Object.entries(payload||{}).map(([k,v])=>[k,typeof v==='string'?v:JSON.stringify(v)]));
@@ -28,13 +28,20 @@ async function fetchTelegramPhotoDataUrl(botToken,photoList) {
   const bestPhoto=photoList[photoList.length-1];
   const fileMeta=await telegramApi(botToken,'getFile',{file_id:bestPhoto.file_id});
   if(!fileMeta?.file_path)throw new Error('TELEGRAM_FILE_PATH_MISSING');
-  const fileUrl='https://api.telegram.org/file/bot'+botToken+'/'+fileMeta.file_path;
+  const filePath=String(fileMeta.file_path);
+  const fileUrl='https://api.telegram.org/file/bot'+botToken+'/'+filePath;
   const response=await fetch(fileUrl,{signal:AbortSignal.timeout(30000),redirect:'error'});
   if(!response.ok)throw new Error('TELEGRAM_FILE_DOWNLOAD_HTTP_'+response.status);
   const bytes=Buffer.from(await response.arrayBuffer());
   if(!bytes.length||bytes.length>20*1024*1024)throw new Error('TELEGRAM_PHOTO_SIZE_INVALID');
-  const mime=String(response.headers.get('content-type')||'image/jpeg').split(';')[0];
-  if(!/^image\/(jpeg|png|webp)$/i.test(mime))throw new Error('TELEGRAM_PHOTO_MIME_UNSUPPORTED');
+
+  // Telegram may return octet-stream or an inaccurate header. Prefer the actual file extension.
+  const extension=filePath.toLowerCase().match(/\\.(jpg|jpeg|png|webp)$/)?.[1];
+  const extensionMime=extension==='png'?'image/png':extension==='webp'?'image/webp':'image/jpeg';
+  const headerMime=String(response.headers.get('content-type')||'').split(';')[0].trim().toLowerCase();
+  const acceptedHeader=/^(image\\/(jpeg|png|webp)|application\\/octet-stream)$/i.test(headerMime);
+  if(!acceptedHeader&&!extension)throw new Error('TELEGRAM_PHOTO_MIME_UNSUPPORTED');
+  const mime=extensionMime;
   return 'data:'+mime+';base64,'+bytes.toString('base64');
 }
 
@@ -57,7 +64,7 @@ function statusText(status={}) {
     '',
     'Bezahlte Werbung: '+(locked?'GESPERRT · 0 €':'NICHT FREIGEGEBEN'),
     'Hinweis: Dieser Bot erstellt Vorschläge. Er aktiviert keine bezahlten Kampagnen.'
-  ].join('\n');
+  ].join('\\n');
 }
 
 function msHandwerkAdDraft(topic) {
@@ -79,7 +86,7 @@ function msHandwerkAdDraft(topic) {
     'CTA: Jetzt unverbindlich anfragen – 0176 36336476.',
     '',
     'Hinweis: Entwürfe, nicht veröffentlicht. Keine bezahlte Anzeige aktiviert.'
-  ].join('\\n');
+  ].join('\\\\n');
 }
 
 const KLEINANZEIGEN_CYCLE_MS=14*24*60*60*1000;
@@ -108,8 +115,8 @@ function kleinanzeigenDrafts(cycle=Math.floor(Date.now()/KLEINANZEIGEN_CYCLE_MS)
   return items.map((item,index)=>{
     const title=item.titles[(v+index)%item.titles.length]+' · '+item.zip;
     const intro=item.intros[(v+index)%item.intros.length];
-    const text=[intro,item.body,'Einsatzgebiet: '+(item.zip==='87435'?'Kempten 87435 und Umgebung':item.zip==='87437'?'Kempten 87437 und Umgebung':'Kempten 87439 und Umgebung')+'.','MS Handwerk & Service','Saubere und zuverlässige Arbeit · faire Preise · kostenlose Besichtigung nach Absprache.','Kontakt: 0176 36336476 (Telefon / WhatsApp).','Bitte senden Sie Ihre Anfrage mit Ort, kurzer Beschreibung und – wenn möglich – Fotos.'].join('\n\n');
-    return 'ANZEIGE '+(index+1)+' · '+item.service+'\nTitel: '+title+'\n\n'+text;
+    const text=[intro,item.body,'Einsatzgebiet: '+(item.zip==='87435'?'Kempten 87435 und Umgebung':item.zip==='87437'?'Kempten 87437 und Umgebung':'Kempten 87439 und Umgebung')+'.','MS Handwerk & Service','Saubere und zuverlässige Arbeit · faire Preise · kostenlose Besichtigung nach Absprache.','Kontakt: 0176 36336476 (Telefon / WhatsApp).','Bitte senden Sie Ihre Anfrage mit Ort, kurzer Beschreibung und – wenn möglich – Fotos.'].join('\\n\\n');
+    return 'ANZEIGE '+(index+1)+' · '+item.service+'\\nTitel: '+title+'\\n\\n'+text;
   });
 }
 
@@ -134,7 +141,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
   const secret=String(env.TELEGRAM_WEBHOOK_SECRET||'').trim();
   const configuredChat=String(env.TELEGRAM_CHAT_ID||'').trim();
   const host=String(env.RAILWAY_PUBLIC_DOMAIN||'homestro-ai-api-fixed-current-production.up.railway.app')
-    .replace(/^https?:\/\//,'').replace(/\/$/,'');
+    .replace(/^https?:\\/\\//,'').replace(/\\/$/,'');
   if(!token||!secret) {
     console.log('[telegram] DISABLED '+JSON.stringify({tokenConfigured:Boolean(token),webhookSecretConfigured:Boolean(secret)}));
     return false;
@@ -194,26 +201,26 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
       return;
     }
     const chatId=String(message.chat.id),text=(hasText?message.text:(message.caption||'')).trim();
-    const commandForLog=text.split(/\s+/)[0].split('@')[0].toLowerCase();
+    const commandForLog=text.split(/\\s+/)[0].split('@')[0].toLowerCase();
     const chatAuthorized=!configuredChat||chatId===configuredChat;
     console.log('[telegram] MESSAGE_RECEIVED '+JSON.stringify({command:commandForLog,chatAuthorized,textLength:text.length}));
     void (async()=>{
       if(configuredChat&&chatId!==configuredChat){await send(chatId,'Kein Zugriff auf diesen Homestro-Bot.');return;}
       if(!configuredChat) {
-        if(/^\/(start|whoami)(?:\s|$)/i.test(text)) {
+        if(/^\\/(start|whoami)(?:\\s|$)/i.test(text)) {
           await send(chatId,'Telegram-Webhook funktioniert. Deine Chat-ID lautet: '+chatId+
-            '\nTrage diese Zahl als TELEGRAM_CHAT_ID in Railway ein und starte den Dienst neu.');
+            '\\nTrage diese Zahl als TELEGRAM_CHAT_ID in Railway ein und starte den Dienst neu.');
         }
         return;
       }
-      const command=text.split(/\s+/)[0].split('@')[0].toLowerCase();
+      const command=text.split(/\\s+/)[0].split('@')[0].toLowerCase();
       const splitAt=text.indexOf(' '),argument=splitAt<0?'':text.slice(splitAt+1).trim();
       if(['/start','/help'].includes(command)) {
-        await send(chatId,'MS Handwerk & Service · Marketing-Assistent\nSende ein Foto von einer Baustelle (mit oder ohne Text) oder beschreibe kurz die ausgeführte Arbeit. Ich analysiere das Bild und erstelle einen fertigen deutschen Facebook-/Instagram-Beitrag.\n/reklama <Thema> – Werbetext\n/report – Pilotstatus\n/inzerat – Kleinanzeigen-Entwürfe');
+        await send(chatId,'MS Handwerk & Service · Marketing-Assistent\\nSende ein Foto von einer Baustelle (mit oder ohne Text) oder beschreibe kurz die ausgeführte Arbeit. Ich analysiere das Bild und erstelle einen fertigen deutschen Facebook-/Instagram-Beitrag.\\n/reklama <Thema> – Werbetext\\n/report – Pilotstatus\\n/inzerat – Kleinanzeigen-Entwürfe');
         return;
       }
       if(command==='/inzerat') {
-        await send(chatId,'MS HANDWERK & SERVICE · KLEINANZEIGEN\n\nAlte Anzeigen bitte nach deiner Prüfung selbst entfernen und diese Texte anschließend neu einstellen. Es wird nichts automatisch gelöscht oder veröffentlicht.\n\n'+buildKleinanzeigenDrafts());
+        await send(chatId,'MS HANDWERK & SERVICE · KLEINANZEIGEN\\n\\nAlte Anzeigen bitte nach deiner Prüfung selbst entfernen und diese Texte anschließend neu einstellen. Es wird nichts automatisch gelöscht oder veröffentlicht.\\n\\n'+buildKleinanzeigenDrafts());
         return;
       }
       if(command==='/test_video') {
@@ -242,7 +249,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
             'Pixel format: '+(s.pixelFormat??'n/a'),
             'Placená generace: NE · 0 USD',
             'Shopify import / publikování: NE'
-          ].join('\n'));
+          ].join('\\n'));
           console.log('[telegram] TEST_VIDEO_SUCCESS '+JSON.stringify(s));
         } catch(error) {
           console.warn('[telegram] TEST_VIDEO_FAILED '+String(error?.message||'FAILED'));
@@ -310,7 +317,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
         } catch(error) {
           console.warn('[telegram] AI_REPLY_FAILED '+JSON.stringify({httpStatus:error?.httpStatus||null,providerCode:error?.providerCode||null,message:String(error?.message||'AI_REPLY_FAILED').slice(0,600)}));
           if(command==='/reklama') {
-            await send(chatId,msHandwerkAdDraft(argument)+'\\n\\nOpenAI odpověď selhala: '+String(error?.message||'neznámá chyba')+'. Toto je bezpečný šablonový návrh.');
+            await send(chatId,msHandwerkAdDraft(argument)+'\\\\n\\\\nOpenAI odpověď selhala: '+String(error?.message||'neznámá chyba')+'. Toto je bezpečný šablonový návrh.');
           } else {
             await send(chatId,'Zprávu jsem přijal, ale OpenAI API vrátilo chybu: '+String(error?.message||'neznámá chyba')+'. /report funguje nezávisle na OpenAI.');
           }
@@ -336,7 +343,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
           const due=await client.query("SELECT next_due_at FROM telegram_reminder_schedule WHERE reminder_key=$1 AND next_due_at<=now() FOR UPDATE SKIP LOCKED",[key]);
           if(due.rows.length) {
             const drafts=kleinanzeigenDrafts();
-            const message='ERINNERUNG · KLEINANZEIGEN · MS HANDWERK & SERVICE\nEs ist Zeit, deine alten Anzeigen zu prüfen, selbst zu löschen und die folgenden frischen Varianten neu einzustellen. Der Bot löscht und veröffentlicht nichts automatisch.\n\n'+drafts.join('\n\n━━━━━━━━━━━━━━━━\n\n');
+            const message='ERINNERUNG · KLEINANZEIGEN · MS HANDWERK & SERVICE\\nEs ist Zeit, deine alten Anzeigen zu prüfen, selbst zu löschen und die folgenden frischen Varianten neu einzustellen. Der Bot löscht und veröffentlicht nichts automatisch.\\n\\n'+drafts.join('\\n\\n━━━━━━━━━━━━━━━━\\n\\n');
             const sent=await send(configuredChat,message);
             if(sent)await client.query("UPDATE telegram_reminder_schedule SET next_due_at=GREATEST(next_due_at+interval '14 days',now()+interval '14 days'),updated_at=now() WHERE reminder_key=$1",[key]);
           }
@@ -360,6 +367,6 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
   return true;
 }
 
-function buildKleinanzeigenDrafts(cycle){return kleinanzeigenDrafts(cycle).join('\n\n');}
+function buildKleinanzeigenDrafts(cycle){return kleinanzeigenDrafts(cycle).join('\\n\\n');}
 
 module.exports={registerTelegramBot,buildKleinanzeigenDrafts,kleinanzeigenDrafts};
