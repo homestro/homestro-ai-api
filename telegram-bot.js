@@ -121,7 +121,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
   let memoryReady=Promise.resolve(false);
   if(env.DATABASE_URL) {
     try {
-      const {Pool}=require('pg');
+      const { Pool } = require('pg');
       memoryPool=new Pool({connectionString:env.DATABASE_URL,max:2,connectionTimeoutMillis:10000,query_timeout:15000});
       memoryPool.on('error',()=>console.warn('[telegram] MEMORY_DATABASE_CONNECTION_ERROR'));
       memoryReady=memoryPool.query("CREATE TABLE IF NOT EXISTS telegram_chat_memory (id bigserial PRIMARY KEY, chat_id text NOT NULL, role text NOT NULL CHECK(role IN ('user','assistant')), content text NOT NULL, created_at timestamptz NOT NULL DEFAULT now())")
@@ -135,11 +135,11 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
   }
   let testVideoRunning=false;\n  const pendingPosts=new Map();
   const postKeyboard=id=>({inline_keyboard:[
-    [{text:'🚀 Schválit a zveřejnit VŠE (FB + IG + Google + TikTok)',callback_data:'pub_all:'+id}],
-    [{text:'📘 Zveřejnit na Meta (FB + IG)',callback_data:'pub_meta:'+id}],
-    [{text:'📍 Zveřejnit na Google profil',callback_data:'pub_google:'+id}],
-    [{text:'🎵 Zveřejnit na TikTok (Video)',callback_data:'pub_tiktok:'+id}],
-    [{text:'🔄 Přegenerovat text',callback_data:'regen_post:'+id},{text:'❌ Zahodit',callback_data:'pub_drop:'+id}]
+    [{text:'🚀 Schválit a zveřejnit VŠE (FB + IG + Google + TikTok)',callback_data:'publish_all:'+id}],
+    [{text:'📘 Zveřejnit na Meta (FB + IG)',callback_data:'publish_meta:'+id}],
+    [{text:'📍 Zveřejnit na Google profil',callback_data:'publish_google:'+id}],
+    [{text:'🎵 Zveřejnit na TikTok (Video)',callback_data:'publish_tiktok:'+id}],
+    [{text:'🔄 Přegenerovat text',callback_data:'regen_post:'+id},{text:'❌ Zahodit',callback_data:'discard_post:'+id}]
   ]});
   const savePending=(chatId,body,photoBuffer=null,source='user',photoFileId=null)=>{
     const id=Date.now().toString(36)+Math.random().toString(36).slice(2,7);
@@ -154,7 +154,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
     else if(!token)results.push('⚠️ Facebook: Chybí META_PAGE_ACCESS_TOKEN v Railway');
     else if(!post.photoBuffer)results.push('⚠️ Facebook: K publikaci je potřeba fotografie');
     else try{
-      const meta=await telegramApi(token,'getFile',{file_id:post.photoFileId});
+      const meta=await telegramApi(String(env.TELEGRAM_BOT_TOKEN),'getFile',{file_id:post.photoFileId});
       const dl=await fetch('https://api.telegram.org/file/bot'+String(env.TELEGRAM_BOT_TOKEN)+'/'+meta.file_path);
       if(!dl.ok)throw new Error('Telegram photo download HTTP '+dl.status);
       const form=new FormData();form.append('caption',post.body);form.append('access_token',token);
@@ -214,9 +214,9 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
   const publishTargets=async(id,target)=>{
     const post=pendingPosts.get(id);if(!post)return '⚠️ Návrh už není v dočasné frontě (restart bota/fronta vypršela).';
     let results=[];
-    if(target==='pub_all'||target==='pub_meta')results.push(...await publishMeta(post));
-    if(target==='pub_all'||target==='pub_google')results.push(...await publishGoogle(post));
-    if(target==='pub_all'||target==='pub_tiktok')results.push(...await publishTikTok(post));
+    if(target==='publish_all'||target==='publish_meta')results.push(...await publishMeta(post));
+    if(target==='publish_all'||target==='publish_google')results.push(...await publishGoogle(post));
+    if(target==='publish_all'||target==='publish_tiktok')results.push(...await publishTikTok(post));
     return 'VÝSLEDEK PUBLIKOVÁNÍ · MS HANDWERK & SERVICE\n'+results.join('\n');
   };
   const approvalKeyboard=postKeyboard;
@@ -274,13 +274,29 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
       const callbackChatId=String(callback.message.chat.id),data=callback.data;
       void (async()=>{
         if(configuredChat&&callbackChatId!==configuredChat){await telegramApi(token,'answerCallbackQuery',{callback_query_id:callback.id,text:'Kein Zugriff',show_alert:true});return;}
-        await telegramApi(token,'answerCallbackQuery',{callback_query_id:callback.id,text:'Zpracovávám…'});
-        const match=data.match(/^(pub_all|pub_meta|pub_google|pub_tiktok|pub_drop):([a-z0-9]+)$/i);
-        if(!match){await send(callbackChatId,'Neznámá akce.');return;}
-        const action=match[1],id=match[2];
-        if(action==='pub_drop'){pendingPosts.delete(id);await send(callbackChatId,'❌ Návrh byl odstraněn.');return;}
-        const result=await publishTargets(id,action);await send(callbackChatId,result);
-      })().catch(error=>console.warn('[telegram] CALLBACK_IGNORED '+String(error?.message||'FAILED')));
+        await telegramApi(token,'answerCallbackQuery',{callback_query_id:callback.id,text:'Verarbeite…'});
+        const match=data.match(/^(publish_all|publish_meta|publish_google|publish_tiktok|discard_post|regen_post):([a-z0-9]+)$/i);
+        if(!match){await send(callbackChatId,'Unbekannte Aktion.');return;}
+        const action=match[1],id=match[2],post=pendingPosts.get(id);
+        if(action==='discard_post'){pendingPosts.delete(id);await send(callbackChatId,'❌ Návrh byl zahozen.');return;}
+        if(!post){await send(callbackChatId,'⚠️ Návrh už není v dočasné frontě. Pošli fotku nebo popis znovu.');return;}
+        if(action==='regen_post'){
+          const apiKey=String(env.OPENAI_API_KEY||'').trim();
+          if(!apiKey){await send(callbackChatId,'⚠️ Chybí OPENAI_API_KEY v Railway; text nelze přegenerovat.');return;}
+          const response=await fetch('https://api.openai.com/v1/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+apiKey,'Content-Type':'application/json'},body:JSON.stringify({model:'gpt-4o-mini',temperature:0.55,max_tokens:900,messages:[
+            {role:'system',content:'Schreibe einen neuen, aufmerksamkeitsstarken deutschen Social-Media-Beitrag für MS Handwerk & Service in Kempten (Allgäu). Erlaubte Leistungen: Dachreinigung, Terrassenverlegung, Haus- und Gartenservice. Keine Malerarbeiten, keine erfundenen Projektangaben, Preise oder Garantien. Nenne Kontakt 0176 36336476 und lokale Hashtags. Gib nur den fertigen Beitrag zurück.'},
+            {role:'user',content:'Formuliere diesen Beitrag neu, ohne Fakten hinzuzufügen:\\n\\n'+post.body}
+          ]}),signal:AbortSignal.timeout(25000)});
+          const result=await response.json();
+          if(!response.ok||!result.choices?.[0]?.message?.content)throw new Error(result.error?.message||'OpenAI Regenerierung fehlgeschlagen');
+          post.body=String(result.choices[0].message.content).slice(0,MAX_MESSAGE_LENGTH);
+          pendingPosts.set(id,post);
+          await send(callbackChatId,'🔄 NEUER ENTWURF · MS HANDWERK & SERVICE\\n\\n'+post.body,postKeyboard(id));
+          return;
+        }
+        const result=await publishTargets(id,action);
+        await send(callbackChatId,result);
+      })().catch(error=>{console.warn('[telegram] CALLBACK_IGNORED '+String(error?.message||'FAILED'));void send(callbackChatId,'❌ Aktion fehlgeschlagen: '+String(error?.message||'unbekannter Fehler').slice(0,300));});
       return;
     }
     const hasText=typeof message?.text==='string'&&message.text.trim().length>0;
