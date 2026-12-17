@@ -7,6 +7,7 @@ const STATE_TABLE = 'ms_gbp_oauth_states';
 const CONNECTION_TABLE = 'ms_gbp_connections';
 const POSTS_TABLE = 'ms_gbp_posts';
 const DAILY_TABLE = 'ms_gbp_daily_cycles';
+const MAKE_WEBHOOK_URL = 'https://hook.eu1.make.com/eo57o1eq74t8yk9urcj6y5i5pt1bjbxn';
 
 function error(code, status = 503) { return Object.assign(new Error(code), { code, status }); }
 function sha(value) { return crypto.createHash('sha256').update(String(value)).digest('hex'); }
@@ -73,7 +74,7 @@ class GoogleBusinessPublisher {
       await this.pool.query(`CREATE TABLE IF NOT EXISTS ${STATE_TABLE}(state_hash text PRIMARY KEY,browser_hash text NOT NULL,expires_at timestamptz NOT NULL);
         CREATE TABLE IF NOT EXISTS ${CONNECTION_TABLE}(id text PRIMARY KEY,encrypted_credentials text NOT NULL,status text NOT NULL,location_name text,checked_at timestamptz,last_error text,updated_at timestamptz NOT NULL DEFAULT now());
         ALTER TABLE ${CONNECTION_TABLE} ADD COLUMN IF NOT EXISTS location_name text;
-        CREATE TABLE IF NOT EXISTS ${POSTS_TABLE}(id uuid PRIMARY KEY,content_hash text NOT NULL UNIQUE,payload jsonb NOT NULL,status text NOT NULL CHECK(status IN ('queued','publishing','verification_pending','published','recovery_required','failed')),remote jsonb NOT NULL DEFAULT '{}',error_code text,created_at timestamptz NOT NULL DEFAULT now(),updated_at timestamptz NOT NULL DEFAULT now(),published_at timestamptz);
+        CREATE TABLE IF NOT EXISTS ${POSTS_TABLE}(id uuid PRIMARY KEY,content_hash text NOT NULL UNIQUE,payload jsonb NOT NULL,status text NOT NULL CHECK(status IN ('queued','publishing','verification_pending','make_accepted','published','recovery_required','failed')),remote jsonb NOT NULL DEFAULT '{}',error_code text,created_at timestamptz NOT NULL DEFAULT now(),updated_at timestamptz NOT NULL DEFAULT now(),published_at timestamptz);
         CREATE TABLE IF NOT EXISTS ${DAILY_TABLE}(cycle_date date PRIMARY KEY,post_id uuid,status text NOT NULL,created_at timestamptz NOT NULL DEFAULT now());
         ALTER TABLE ${POSTS_TABLE} DROP CONSTRAINT IF EXISTS ms_gbp_posts_status_check;
         ALTER TABLE ${POSTS_TABLE} ADD CONSTRAINT ms_gbp_posts_status_check CHECK(status IN ('queued','publishing','verification_pending','published','recovery_required','failed'));`);
@@ -185,7 +186,7 @@ class GoogleBusinessPublisher {
     const text = cleanText(draft?.googleBusinessProfile?.text, 1500, 'INVALID_GOOGLE_POST_TEXT');
     const link = new URL(String(draft?.googleBusinessProfile?.link || ''));
     if (link.protocol !== 'https:' || link.hostname !== 'ms-handwerkservice.de' || link.username || link.password) throw error('INVALID_GOOGLE_POST_LINK', 400);
-    const payload = { languageCode: 'de', summary: text, link: link.href, service: cleanText(draft.service, 80, 'INVALID_SERVICE'), city: cleanText(draft.city, 80, 'INVALID_CITY') };
+    const imageCandidate = draft?.imageUrl || draft?.photoUrls?.[0] || draft?.localSocial?.photoUrls?.[0] || this.env.MS_GOOGLE_BUSINESS_IMAGE_URL || '';\n    let imageUrl = '';\n    if (imageCandidate) { try { const image = new URL(String(imageCandidate)); if (image.protocol !== 'https:' || image.username || image.password) throw new Error(); imageUrl = image.href; } catch { throw error('INVALID_GOOGLE_POST_IMAGE_URL', 400); } }\n    if (!imageUrl) throw error('GOOGLE_POST_IMAGE_REQUIRED', 400);\n    const payload = { text, imageUrl, link: link.href, service: cleanText(draft.service, 80, 'INVALID_SERVICE'), city: cleanText(draft.city, 80, 'INVALID_CITY') };
     const contentHash = sha(JSON.stringify(payload));
     const result = await this.pool.query(`INSERT INTO ${POSTS_TABLE}(id,content_hash,payload,status) VALUES($1,$2,$3,'queued') ON CONFLICT(content_hash) DO NOTHING RETURNING id`, [crypto.randomUUID(), contentHash, payload]);
     if (!result.rows[0]) throw error('GOOGLE_DUPLICATE_POST', 409);
@@ -206,7 +207,7 @@ class GoogleBusinessPublisher {
     const done = await this.pool.query(`SELECT 1 FROM ${DAILY_TABLE} WHERE cycle_date=$1`, [cycleDate]);
     if (done.rows.length) return { skipped: 'DAILY_CYCLE_ALREADY_RECORDED' };
 
-    const cap = await this.pool.query(`SELECT count(*)::int AS n FROM ${POSTS_TABLE} WHERE status IN ('publishing','verification_pending','recovery_required') OR (status='published' AND published_at>=now()-interval '24 hours')`);
+    const cap = await this.pool.query(`SELECT count(*)::int AS n FROM ${POSTS_TABLE} WHERE status IN ('publishing','verification_pending','make_accepted','recovery_required') OR (status='published' AND published_at>=now()-interval '24 hours')`);
     if (Number(cap.rows[0]?.n || 0) >= cfg.maxDaily) return { skipped: 'DAILY_LIMIT' };
 
     const services = [
@@ -271,18 +272,23 @@ class GoogleBusinessPublisher {
         const post = (await client.query(`SELECT * FROM ${POSTS_TABLE} WHERE status='queued' ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED`)).rows[0];
         if (!post) return { skipped: 'QUEUE_EMPTY' };
         await client.query(`UPDATE ${POSTS_TABLE} SET status='publishing',updated_at=now() WHERE id=$1`, [post.id]);
-        const url = localPostUrl(location);
         try {
-          const result = await this.api(url, { method: 'POST', body: { languageCode: post.payload.languageCode, summary: post.payload.summary,
-            topicType: 'STANDARD', callToAction: { actionType: 'LEARN_MORE', url: post.payload.link } } });
-          if (typeof result.name !== 'string' || !new RegExp(`^${location}/localPosts/[^/]+$`).test(result.name)) throw error('GOOGLE_PUBLISH_UNCONFIRMED', 502);
-          const confirmed = result.state === 'LIVE';
-          await client.query(`UPDATE ${POSTS_TABLE} SET status=$2,remote=$3,published_at=CASE WHEN $2='published' THEN now() ELSE published_at END,error_code=NULL,updated_at=now() WHERE id=$1`, [post.id, confirmed ? 'published' : 'verification_pending', { name: result.name, state: result.state || null }]);
-          return { published: confirmed, status: confirmed ? 'published' : 'verification_pending', id: post.id, remoteName: result.name, adSpendEUR: 0 };
+          const response = await this.fetch(MAKE_WEBHOOK_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+            body: JSON.stringify({ text: post.payload.text, imageUrl: post.payload.imageUrl }),
+            signal: AbortSignal.timeout(25000),
+            redirect: 'error'
+          });
+          const responseText = await response.text().catch(() => '');
+          if (!response.ok) throw error(`MAKE_WEBHOOK_HTTP_${response.status}`, response.status >= 500 ? 502 : 409);
+          await client.query(`UPDATE ${POSTS_TABLE} SET status='make_accepted',remote=$2,error_code=NULL,updated_at=now() WHERE id=$1`, [post.id, { destination: 'make.com', httpStatus: response.status, response: responseText.slice(0, 500) }]);
+          console.log('[ms-google-business] ' + JSON.stringify({ event: 'make_webhook_accepted', postId: post.id, httpStatus: response.status, googlePublished: false }));
+          return { submittedToMake: true, googlePublished: false, status: 'make_accepted', id: post.id, httpStatus: response.status, adSpendEUR: 0 };
         } catch (e) {
-          const uncertain = e.code === 'GOOGLE_BUSINESS_RESULT_UNCERTAIN' || e.code === 'GOOGLE_PUBLISH_UNCONFIRMED';
-          await client.query(`UPDATE ${POSTS_TABLE} SET status=$2,error_code=$3,updated_at=now() WHERE id=$1`, [post.id, uncertain ? 'recovery_required' : 'failed', String(e.code || 'GOOGLE_BUSINESS_REQUEST_REJECTED').slice(0, 80)]);
-          return { published: false, id: post.id, status: uncertain ? 'recovery_required' : 'failed' };
+          const uncertain = e.name === 'TimeoutError' || e.name === 'AbortError';
+          await client.query(`UPDATE ${POSTS_TABLE} SET status=$2,error_code=$3,updated_at=now() WHERE id=$1`, [post.id, uncertain ? 'recovery_required' : 'failed', String(e.code || 'MAKE_WEBHOOK_FAILED').slice(0, 80)]);
+          return { submittedToMake: false, googlePublished: false, id: post.id, status: uncertain ? 'recovery_required' : 'failed' };
         }
       } finally { if (locked) await client.query('SELECT pg_advisory_unlock(78123041)').catch(() => {}); client.release(); }
     } finally { this.busy = false; }
