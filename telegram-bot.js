@@ -135,15 +135,15 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
   }
   let testVideoRunning=false;\n  const pendingPosts=new Map();
   const postKeyboard=id=>({inline_keyboard:[
-    [{text:'🚀 Schválit a zveřejnit VŠE (FB + IG + Google + TikTok)',callback_data:'publish_all:'+id}],
-    [{text:'📘 Zveřejnit na Meta (FB + IG)',callback_data:'publish_meta:'+id}],
-    [{text:'📍 Zveřejnit na Google profil',callback_data:'publish_google:'+id}],
-    [{text:'🎵 Zveřejnit na TikTok (Video)',callback_data:'publish_tiktok:'+id}],
-    [{text:'🔄 Přegenerovat text',callback_data:'regen_post:'+id},{text:'❌ Zahodit',callback_data:'discard_post:'+id}]
+    [{text:'🚀 Schválit a zveřejnit VŠE (FB + IG + Google + TikTok)',callback_data:'pub_all:'+id}],
+    [{text:'📘 Zveřejnit na Meta (FB + IG)',callback_data:'pub_meta:'+id}],
+    [{text:'📍 Zveřejnit na Google profil',callback_data:'pub_google:'+id}],
+    [{text:'🎵 Zveřejnit na TikTok (Video)',callback_data:'pub_tiktok:'+id}],
+    [{text:'🔄 Přegenerovat text',callback_data:'regen_post:'+id},{text:'❌ Zahodit',callback_data:'pub_drop:'+id}]
   ]});
-  const savePending=(chatId,body,photoFileId=null,source='user')=>{
+  const savePending=(chatId,body,photoBuffer=null,source='user')=>{
     const id=Date.now().toString(36)+Math.random().toString(36).slice(2,7);
-    pendingPosts.set(id,{chatId:String(chatId),body:String(body),photoFileId,source,createdAt:Date.now()});
+    pendingPosts.set(id,{chatId:String(chatId),body:String(body),photoBuffer:photoBuffer?Buffer.from(photoBuffer):null,source,createdAt:Date.now()});
     while(pendingPosts.size>30)pendingPosts.delete(pendingPosts.keys().next().value);
     return id;
   };
@@ -152,7 +152,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
     const page=String(env.META_PAGE_ID||'').trim(),token=String(env.META_PAGE_ACCESS_TOKEN||'').trim();
     if(!page)results.push('⚠️ Facebook: Chybí META_PAGE_ID v Railway');
     else if(!token)results.push('⚠️ Facebook: Chybí META_PAGE_ACCESS_TOKEN v Railway');
-    else if(!post.photoFileId)results.push('⚠️ Facebook: K publikaci je potřeba fotografie');
+    else if(!post.photoBuffer)results.push('⚠️ Facebook: K publikaci je potřeba fotografie');
     else try{
       const meta=await telegramApi(token,'getFile',{file_id:post.photoFileId});
       const dl=await fetch('https://api.telegram.org/file/bot'+String(env.TELEGRAM_BOT_TOKEN)+'/'+meta.file_path);
@@ -166,7 +166,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
     const ig=String(env.META_IG_USER_ID||'').trim();
     if(!ig)results.push('⚠️ Instagram: Chybí META_IG_USER_ID v Railway');
     else if(!token)results.push('⚠️ Instagram: Chybí META_PAGE_ACCESS_TOKEN v Railway');
-    else if(!post.photoFileId)results.push('⚠️ Instagram: K publikaci je potřeba fotografie');
+    else if(!post.photoBuffer)results.push('⚠️ Instagram: K publikaci je potřeba fotografie');
     else try{
       const meta=await telegramApi(String(env.TELEGRAM_BOT_TOKEN),'getFile',{file_id:post.photoFileId});
       const dl=await fetch('https://api.telegram.org/file/bot'+String(env.TELEGRAM_BOT_TOKEN)+'/'+meta.file_path);
@@ -195,7 +195,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
   };
   const publishTikTok=async post=>{
     if(!env.TIKTOK_ACCESS_TOKEN)return ['⚠️ TikTok: Chybí TIKTOK_ACCESS_TOKEN v Railway'];
-    if(!post.photoFileId)return ['⚠️ TikTok: K vytvoření videa je potřeba fotografie'];
+    if(!post.photoBuffer)return ['⚠️ TikTok: K vytvoření videa je potřeba fotografie'];
     try{
       const {spawn}=require('child_process'),fs=require('fs'),os=require('os'),path=require('path');
       const meta=await telegramApi(String(env.TELEGRAM_BOT_TOKEN),'getFile',{file_id:post.photoFileId});
@@ -214,9 +214,9 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
   const publishTargets=async(id,target)=>{
     const post=pendingPosts.get(id);if(!post)return '⚠️ Návrh už není v dočasné frontě (restart bota/fronta vypršela).';
     let results=[];
-    if(target==='publish_all'||target==='publish_meta')results.push(...await publishMeta(post));
-    if(target==='publish_all'||target==='publish_google')results.push(...await publishGoogle(post));
-    if(target==='publish_all'||target==='publish_tiktok')results.push(...await publishTikTok(post));
+    if(target==='pub_all'||target==='pub_meta')results.push(...await publishMeta(post));
+    if(target==='pub_all'||target==='pub_google')results.push(...await publishGoogle(post));
+    if(target==='pub_all'||target==='pub_tiktok')results.push(...await publishTikTok(post));
     return 'VÝSLEDEK PUBLIKOVÁNÍ · MS HANDWERK & SERVICE\n'+results.join('\n');
   };
   const approvalKeyboard=postKeyboard;
@@ -360,7 +360,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
       const apiKey=String(env.OPENAI_API_KEY||'').trim();
       if(apiKey) {
         try {
-          const photoDataUrl=hasPhoto?await fetchTelegramPhotoDataUrl(token,message.photo):null;
+          const photoDataUrl=hasPhoto?await fetchTelegramPhotoDataUrl(token,message.photo):null;\n          const photoBuffer=photoDataUrl?Buffer.from(photoDataUrl.split(',')[1],'base64'):null;
           const userContent=[{type:'text',text:aiPrompt||'Erstelle einen passenden Social-Media-Beitrag zu diesem Baustellenfoto.'}];
           if(photoDataUrl)userContent.push({type:'image_url',image_url:{url:photoDataUrl}});
           if(memoryPool&&await memoryReady) {
@@ -397,7 +397,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
               await memoryPool.query("DELETE FROM telegram_chat_memory WHERE chat_id=$1 AND id NOT IN (SELECT id FROM telegram_chat_memory WHERE chat_id=$1 ORDER BY id DESC LIMIT 80)",[chatId]);
             } catch(memoryError) { console.warn('[telegram] MEMORY_SAVE_FAILED '+String(memoryError?.message||'DATABASE_ERROR')); }
           }
-          const postId=savePending(chatId,String(answer).slice(0,MAX_MESSAGE_LENGTH),hasPhoto?message.photo[message.photo.length-1].file_id:null,'user');
+          const postId=savePending(chatId,String(answer).slice(0,MAX_MESSAGE_LENGTH),photoBuffer,'user');
           await send(chatId,'SCHVÁLIT PŘÍSPĚVEK · MS HANDWERK & SERVICE\\n\\n'+String(answer).slice(0,MAX_MESSAGE_LENGTH)+'\\n\\nNávrh je uložen do dočasné fronty. Vyber publikování:',postKeyboard(postId));
         } catch(error) {
           console.warn('[telegram] AI_REPLY_FAILED '+JSON.stringify({httpStatus:error?.httpStatus||null,providerCode:error?.providerCode||null,message:String(error?.message||'AI_REPLY_FAILED').slice(0,600)}));
@@ -417,7 +417,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
     try {
       const dailyPool=new Pool({connectionString:env.DATABASE_URL,max:1,connectionTimeoutMillis:10000,query_timeout:15000});
       dailyPool.on('error',()=>console.warn('[telegram] DAILY_POST_DATABASE_CONNECTION_ERROR'));
-      const dailyServices=['Vinyl- und Laminatverlegung','Küchen- und Möbelmontage','Reparaturen und Spachtelarbeiten','Wohnungsrenovierung','Terrassenarbeiten'];
+      const dailyServices=['Dachreinigung','Terrassenverlegung','Haus- und Gartenservice'];
       const dailyTick=async()=>{
         try{
           const now=new Date(),parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Berlin',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(now);
