@@ -202,7 +202,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
       const dl=await fetch('https://api.telegram.org/file/bot'+String(env.TELEGRAM_BOT_TOKEN)+'/'+meta.file_path);
       if(!dl.ok)throw new Error('Photo download HTTP '+dl.status);
       const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ms-tiktok-')),img=path.join(dir,'source.jpg'),mp4=path.join(dir,'clip.mp4');
-      fs.writeFileSync(img,Buffer.from(await dl.arrayBuffer()));
+      fs.writeFileSync(img,post.photoBuffer);
       await new Promise((resolve,reject)=>{const ff=spawn('ffmpeg',['-y','-loop','1','-i',img,'-t','10','-vf','scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920','-r','30','-c:v','libx264','-pix_fmt','yuv420p','-movflags','+faststart',mp4]);let err='';ff.stderr.on('data',d=>err+=d);ff.on('error',reject);ff.on('close',code=>code===0?resolve():reject(new Error('FFmpeg failed: '+err.slice(-300))));});
       const video=fs.readFileSync(mp4),init=await fetch('https://open.tiktokapis.com/v2/post/publish/video/init/',{method:'POST',headers:{Authorization:'Bearer '+env.TIKTOK_ACCESS_TOKEN,'Content-Type':'application/json; charset=UTF-8'},body:JSON.stringify({post_info:{title:post.body.slice(0,150),privacy_level:'PUBLIC_TO_EVERYONE',disable_duet:true,disable_comment:false,disable_stitch:true,video_cover_timestamp_ms:1000},source_info:{source:'FILE_UPLOAD',video_size:video.length,chunk_size:video.length,total_chunk_count:1}})});
       const idata=await init.json();if(!init.ok||idata.error?.code!=='ok'||!idata.data?.upload_url)throw new Error(idata.error?.message||idata.error?.code||'TikTok init failed');
