@@ -158,7 +158,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
       const dl=await fetch('https://api.telegram.org/file/bot'+String(env.TELEGRAM_BOT_TOKEN)+'/'+meta.file_path);
       if(!dl.ok)throw new Error('Telegram photo download HTTP '+dl.status);
       const form=new FormData();form.append('caption',post.body);form.append('access_token',token);
-      form.append('source',new Blob([await dl.arrayBuffer()],{type:'image/jpeg'}),'ms-handwerk.jpg');
+      form.append('source',new Blob([post.photoBuffer],{type:'image/jpeg'}),'ms-handwerk.jpg');
       const resp=await fetch('https://graph.facebook.com/v21.0/'+page+'/photos',{method:'POST',body:form});
       const data=await resp.json();if(!resp.ok||data.error)throw new Error(data.error?.message||'Meta API error');
       results.push('✅ Facebook: Zveřejněno ('+(data.id||data.post_id||'OK')+')');
@@ -420,6 +420,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
   // Daily German post draft at 16:30 Europe/Berlin; durable PostgreSQL day-lock prevents duplicate generation.
   if(configuredChat&&env.DATABASE_URL) {
     try {
+      const {Pool}=require('pg');
       const dailyPool=new Pool({connectionString:env.DATABASE_URL,max:1,connectionTimeoutMillis:10000,query_timeout:15000});
       dailyPool.on('error',()=>console.warn('[telegram] DAILY_POST_DATABASE_CONNECTION_ERROR'));
       const dailyServices=['Dachreinigung','Terrassenverlegung','Haus- und Gartenservice'];
