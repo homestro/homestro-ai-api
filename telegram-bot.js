@@ -152,6 +152,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
         googleBusinessProfile:{link:'https://ms-handwerkservice.de/?utm_source=facebook&utm_medium=organic&utm_campaign=telegram'}
       },[]);
       const result=await msMetaBusiness.tick();
+      if(result.skipped)return ['⏸ Facebook MS: '+String(result.skipped)+'. Příspěvek nebyl označen jako zveřejněný.'];
       const outcome=(result.outcomes||[]).find(x=>x.channel==='facebook');
       if(outcome?.status==='published'&&outcome.permalink)return ['✅ Facebook MS: potvrzeno ('+outcome.permalink+')'];
       if(outcome?.status==='verification_pending'||outcome?.status==='recovery_required')return ['⚠️ Facebook MS: odeslání nejisté, příspěvek je zablokován proti duplicitnímu opakování. ID '+queued.queued?.[0]?.id];
@@ -162,15 +163,18 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
   const publishGoogle=async post=>{
     if(!googleBusiness)return ['❌ Google: MS Google publisher není dostupný'];
     try{
+      const googleText=String(post.body||'').replace(/<[^>]*>/g,' ').replace(/[\u{1F000}-\u{1FAFF}\u2600-\u27BF]/gu,'').replace(/[\u0000-\u001f\u007f]/g,' ').replace(/\s+/g,' ').trim().slice(0,1500);
+      if(!googleText)throw new Error('GOOGLE_POST_TEXT_EMPTY');
       const queued=await googleBusiness.queue({
         service:'Haus- und Wohnungsservice',
         city:'Kempten',
         googleBusinessProfile:{
-          text:post.body,
+          text:googleText,
           link:'https://ms-handwerkservice.de/?utm_source=google&utm_medium=organic&utm_campaign=telegram'
         }
       });
       const result=await googleBusiness.tick();
+      if(result.skipped)return ['⏸ Google MS: '+String(result.skipped)+'. Příspěvek nebyl označen jako zveřejněný.'];
       if(result.status==='published'&&result.remoteName)return ['✅ Google Unternehmensprofil MS: potvrzeno ('+result.remoteName+')'];
       if(result.status==='verification_pending'||result.status==='recovery_required')return ['⚠️ Google MS: odeslání čeká na ověření; opakované odeslání je zablokováno. ID '+queued.id];
       if(result.status==='failed')return ['❌ Google MS: publikace selhala.'];
