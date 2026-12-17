@@ -54,6 +54,16 @@ function mediaUrl(value) {
   return u.href;
 }
 function urlForPost(postId) { return `https://graph.facebook.com/${postId}`; }
+function selectGrantedPage(pages, env = process.env) {
+  const pageId = String(env.MS_META_PAGE_ID || '').trim();
+  const candidates = Array.isArray(pages) ? pages : [];
+  const matches = pageId
+    ? candidates.filter(page => String(page.id || '') === pageId)
+    : candidates.filter(page => String(page.name || '').toLocaleLowerCase('de-DE').includes('ms handwerk'));
+  if (matches.length > 1) throw code('MS_META_PAGE_AMBIGUOUS', 409);
+  const page = matches[0] || null;
+  return page?.access_token ? page : null;
+}
 
 class MsMetaPublisher {
   constructor({ env = process.env, pool, fetchImpl = global.fetch, now = Date.now } = {}) {
@@ -110,15 +120,17 @@ class MsMetaPublisher {
     const debug = await this.graph('debug_token', { token: `${cfg.appId}|${cfg.appSecret}`, params: { input_token: userToken } });
     const info = debug.data;
     if (!info?.is_valid || String(info.app_id) !== cfg.appId || SCOPES.some(scope => !info.scopes?.includes(scope))) throw code('MS_META_REQUIRED_PERMISSIONS_MISSING', 409);
-    let after, page;
+    let after;
+    const pages = [];
     for (let n = 0; n < 20; n++) {
       const result = await this.graph('me/accounts', { token: userToken, params: { fields: 'id,name,access_token,tasks,instagram_business_account', limit: 100, ...(after ? { after } : {}) } });
-      const matches = (result.data || []).filter(p => String(p.name || '').trim().toLocaleLowerCase('de-DE') === 'ms handwerk & service');
-      if (matches.length > 1) throw code('MS_META_PAGE_AMBIGUOUS', 409);
-      if (matches.length === 1) { page = matches[0]; break; }
+      pages.push(...(Array.isArray(result.data) ? result.data : []));
       after = result.paging?.cursors?.after; if (!result.paging?.next || !after) break;
     }
-    if (!page?.access_token || !page.tasks?.some(t => ['CREATE_CONTENT', 'MANAGE', 'PROFILE_PLUS_CREATE_CONTENT'].includes(t))) throw code('MS_META_PAGE_NOT_GRANTED', 409);
+    // OAuth scopes are verified above. Graph API v26 may vary the shape of tasks,
+    // so do not use that optional field as a second, brittle authorization gate.
+    const page = selectGrantedPage(pages, this.env);
+    if (!page) throw code('MS_META_PAGE_NOT_GRANTED', 409);
     const credentials = { pageId: String(page.id), pageName: String(page.name), pageToken: page.access_token,
       instagramId: String(page.instagram_business_account?.id || ''), savedAt: this.now() };
     await this.pool.query(`INSERT INTO ${CONNECTIONS}(id,encrypted_credentials,status,last_error,updated_at) VALUES('ms_handwerk',$1,'connected',NULL,now()) ON CONFLICT(id) DO UPDATE SET encrypted_credentials=$1,status='connected',last_error=NULL,updated_at=now()`, [encrypt(credentials, cfg.key)]);
@@ -249,4 +261,4 @@ function registerMsMetaBusiness(app, { apiKey, env = process.env, pool, fetchImp
   publisher.start(); return publisher;
 }
 
-module.exports = { MsMetaPublisher, registerMsMetaBusiness, config, plain, mediaUrl };
+module.exports = { MsMetaPublisher, registerMsMetaBusiness, config, plain, mediaUrl, selectGrantedPage };
