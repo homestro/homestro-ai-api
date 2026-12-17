@@ -141,9 +141,9 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
     [{text:'🎵 Zveřejnit na TikTok (Video)',callback_data:'pub_tiktok:'+id}],
     [{text:'🔄 Přegenerovat text',callback_data:'regen_post:'+id},{text:'❌ Zahodit',callback_data:'pub_drop:'+id}]
   ]});
-  const savePending=(chatId,body,photoBuffer=null,source='user')=>{
+  const savePending=(chatId,body,photoBuffer=null,source='user',photoFileId=null)=>{
     const id=Date.now().toString(36)+Math.random().toString(36).slice(2,7);
-    pendingPosts.set(id,{chatId:String(chatId),body:String(body),photoBuffer:photoBuffer?Buffer.from(photoBuffer):null,source,createdAt:Date.now()});
+    pendingPosts.set(id,{chatId:String(chatId),body:String(body),photoBuffer:photoBuffer?Buffer.from(photoBuffer):null,photoFileId,source,createdAt:Date.now()});
     while(pendingPosts.size>30)pendingPosts.delete(pendingPosts.keys().next().value);
     return id;
   };
@@ -271,10 +271,15 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
     res.sendStatus(200);
     const callback=req.body?.callback_query;
     if(callback?.message?.chat?.id&&typeof callback.data==='string') {
-      const callbackChatId=String(callback.message.chat.id);
+      const callbackChatId=String(callback.message.chat.id),data=callback.data;
       void (async()=>{
-        if(!configuredChat||callbackChatId===configuredChat)await send(callbackChatId,'Shopify-Funktionen sind deaktiviert. Sende ein Arbeitsfoto oder eine kurze Beschreibung für MS Handwerk & Service.');
-        await telegramApi(token,'answerCallbackQuery',{callback_query_id:callback.id});
+        if(configuredChat&&callbackChatId!==configuredChat){await telegramApi(token,'answerCallbackQuery',{callback_query_id:callback.id,text:'Kein Zugriff',show_alert:true});return;}
+        await telegramApi(token,'answerCallbackQuery',{callback_query_id:callback.id,text:'Zpracovávám…'});
+        const match=data.match(/^(pub_all|pub_meta|pub_google|pub_tiktok|pub_drop):([a-z0-9]+)$/i);
+        if(!match){await send(callbackChatId,'Neznámá akce.');return;}
+        const action=match[1],id=match[2];
+        if(action==='pub_drop'){pendingPosts.delete(id);await send(callbackChatId,'❌ Návrh byl odstraněn.');return;}
+        const result=await publishTargets(id,action);await send(callbackChatId,result);
       })().catch(error=>console.warn('[telegram] CALLBACK_IGNORED '+String(error?.message||'FAILED')));
       return;
     }
@@ -397,7 +402,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
               await memoryPool.query("DELETE FROM telegram_chat_memory WHERE chat_id=$1 AND id NOT IN (SELECT id FROM telegram_chat_memory WHERE chat_id=$1 ORDER BY id DESC LIMIT 80)",[chatId]);
             } catch(memoryError) { console.warn('[telegram] MEMORY_SAVE_FAILED '+String(memoryError?.message||'DATABASE_ERROR')); }
           }
-          const postId=savePending(chatId,String(answer).slice(0,MAX_MESSAGE_LENGTH),photoBuffer,'user');
+          const postId=savePending(chatId,String(answer).slice(0,MAX_MESSAGE_LENGTH),photoBuffer,'user',hasPhoto?message.photo[message.photo.length-1].file_id:null);
           await send(chatId,'SCHVÁLIT PŘÍSPĚVEK · MS HANDWERK & SERVICE\\n\\n'+String(answer).slice(0,MAX_MESSAGE_LENGTH)+'\\n\\nNávrh je uložen do dočasné fronty. Vyber publikování:',postKeyboard(postId));
         } catch(error) {
           console.warn('[telegram] AI_REPLY_FAILED '+JSON.stringify({httpStatus:error?.httpStatus||null,providerCode:error?.providerCode||null,message:String(error?.message||'AI_REPLY_FAILED').slice(0,600)}));
