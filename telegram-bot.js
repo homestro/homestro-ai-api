@@ -76,11 +76,8 @@ function msHandwerkAdDraft(topic) {
     'Google Unternehmensprofil',
     'MS Handwerk & Service – '+subject+' in Kempten und Umgebung. Zuverlässige Ausführung, faire Preise und kostenlose Besichtigung. Kontaktieren Sie uns telefonisch oder per WhatsApp unter 0176 36336476.',
     '',
-    'TikTok · Kurzvideo',
-    'Hook: Sie brauchen Hilfe rund ums Haus in Kempten?',
-    'Szenen: Problem kurz zeigen → saubere Arbeitsvorbereitung → Ergebnis zeigen.',
-    'Voice-over: '+base,
-    'CTA: Jetzt unverbindlich anfragen – 0176 36336476.',
+    'Google Unternehmensprofil',
+    'MS Handwerk & Service in Kempten und Umgebung: '+subject+'. Zuverlässige Ausführung und persönliche Abstimmung. Kontakt: 0176 36336476.',
     '',
     'Hinweis: Entwürfe, nicht veröffentlicht. Keine bezahlte Anzeige aktiviert.'
   ].join('\\\\n');
@@ -363,7 +360,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
       let aiPrompt=text.slice(0,3000);
       if(command==='/reklama') {
         if(!argument){await send(chatId,'Verwendung: /reklama <Dienstleistung oder Arbeitsbeschreibung>, z. B. /reklama Dachreinigung in Kempten');return;}
-        aiPrompt='Erstelle einen fertigen deutschen Facebook- und Instagram-Werbebeitrag für MS Handwerk & Service zum Thema: '+argument+'. Hauptleistungen: Dachreinigung, Terrassenverlegung sowie Haus- und Gartenservice. Standort Kempten und Allgäu. Keine erfundenen Preise, Bewertungen oder Garantien. CTA: Kostenlose Besichtigung anfragen – Telefon/WhatsApp 0176 36336476. Hashtags #Kempten #Allgäu #Handwerk #Dachreinigung #Terrassenbau #Gartenservice. Gib nur den fertigen Beitrag aus.';
+        aiPrompt='Erstelle einen fertigen deutschen Beitrag für Facebook und Google Unternehmensprofil von MS Handwerk & Service zum Thema: '+argument+'. Hauptleistungen: Dachreinigung, Terrassenverlegung sowie Haus- und Gartenservice. Standort Kempten und Allgäu. Keine erfundenen Preise, Bewertungen oder Garantien. CTA: Kostenlose Besichtigung anfragen – Telefon/WhatsApp 0176 36336476. Hashtags #Kempten #Allgäu #Handwerk #Dachreinigung #Terrassenbau #Gartenservice. Gib nur den fertigen Beitrag aus.';
       }
       const apiKey=String(env.OPENAI_API_KEY||'').trim();
       if(apiKey) {
@@ -383,7 +380,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
               temperature:0.3,
               max_tokens:900,
               messages:[
-                {role:'system',content:'Du bist ein erfahrener Marketing-Spezialist für MS Handwerk & Service in Kempten (Allgäu), Deutschland. Unsere Hauptleistungen sind Dachreinigung, Terrassenverlegung sowie Haus- und Gartenservice. Wenn der Nutzer ein Arbeitsfoto (mit oder ohne Bildunterschrift) oder eine kurze Beschreibung einer erledigten Arbeit sendet, analysiere das Foto und erstelle sofort einen fertigen, aufmerksamkeitsstarken Werbebeitrag für Facebook und Instagram auf Deutsch. Nur wenn ausdrücklich darum gebeten wird, schreibe auf Tschechisch. Der Beitrag enthält immer: eine überzeugende Überschrift für Hausbesitzer im Allgäu; einen kurzen, bildbezogenen Text über Qualität, Zuverlässigkeit und saubere Arbeit, ohne Details zu erfinden, die auf dem Foto oder in der Beschreibung nicht erkennbar sind; eine klare CTA „Kostenlose Besichtigung anfragen“ mit Kontakt über WhatsApp/Telefon 0176 36336476 in Kempten und Umgebung; und die Hashtags #Kempten #Allgäu #Handwerk #Dachreinigung #Terrassenbau #Gartenservice. Gib ausschließlich den fertigen kopierbaren Beitrag aus, ohne Vorrede oder Erklärungen. Erfinde keine Preise, Garantien, Kundenbewertungen oder abgeschlossenen Arbeitsschritte. Wenn das Bild die Leistung nicht eindeutig zeigt, formuliere neutral und erfinde nichts. Shopify, Homestro und Produktsuche sind für diesen Bot nicht relevant.'},
+                {role:'system',content:'Du bist ein erfahrener Marketing-Spezialist für MS Handwerk & Service in Kempten (Allgäu), Deutschland. Unsere Hauptleistungen sind Dachreinigung, Terrassenverlegung sowie Haus- und Gartenservice. Wenn der Nutzer ein Arbeitsfoto (mit oder ohne Bildunterschrift) oder eine kurze Beschreibung einer erledigten Arbeit sendet, analysiere das Foto und erstelle sofort einen fertigen, aufmerksamkeitsstarken Beitrag für Facebook und Google Unternehmensprofil auf Deutsch. Nur wenn ausdrücklich darum gebeten wird, schreibe auf Tschechisch. Der Beitrag enthält immer: eine überzeugende Überschrift für Hausbesitzer im Allgäu; einen kurzen, bildbezogenen Text über Qualität, Zuverlässigkeit und saubere Arbeit, ohne Details zu erfinden, die auf dem Foto oder in der Beschreibung nicht erkennbar sind; eine klare CTA „Kostenlose Besichtigung anfragen“ mit Kontakt über WhatsApp/Telefon 0176 36336476 in Kempten und Umgebung; und die Hashtags #Kempten #Allgäu #Handwerk #Dachreinigung #Terrassenbau #Gartenservice. Gib ausschließlich den fertigen kopierbaren Beitrag aus, ohne Vorrede oder Erklärungen. Erfinde keine Preise, Garantien, Kundenbewertungen oder abgeschlossenen Arbeitsschritte. Wenn das Bild die Leistung nicht eindeutig zeigt, formuliere neutral und erfinde nichts. Shopify, Homestro und Produktsuche sind für diesen Bot nicht relevant.'},
                 {role:'user',content:userContent}
               ]
             }),
