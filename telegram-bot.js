@@ -209,7 +209,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
   const secret=String(env.TELEGRAM_WEBHOOK_SECRET||'').trim();
   const configuredChat=String(env.TELEGRAM_CHAT_ID||'').trim();
   const host=String(env.RAILWAY_PUBLIC_DOMAIN||'homestro-ai-api-fixed-current-production.up.railway.app')
-    .replace(/^https?:\\/\\//,'').replace(/\\/$/,'');
+    .replace(/^https?:\/\//,'').replace(/\/$/,'');
   if(!token||!secret) {
     console.log('[telegram] DISABLED '+JSON.stringify({tokenConfigured:Boolean(token),webhookSecretConfigured:Boolean(secret)}));
     return false;
