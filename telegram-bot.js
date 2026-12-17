@@ -181,24 +181,6 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
       return ['⏳ Google MS: zařazeno do fronty; worker zatím nepotvrdil zveřejnění. ID '+queued.id];
     }catch(e){return ['❌ Google MS: '+String(e.code||e.message||'PUBLISH_FAILED').slice(0,180)];}
   };
-  const publishTikTok=async post=>{
-    if(!env.TIKTOK_ACCESS_TOKEN)return ['⚠️ TikTok: Chybí TIKTOK_ACCESS_TOKEN v Railway'];
-    if(!post.photoBuffer)return ['⚠️ TikTok: K vytvoření videa je potřeba fotografie'];
-    try{
-      const {spawn}=require('child_process'),fs=require('fs'),os=require('os'),path=require('path');
-      const meta=await telegramApi(String(env.TELEGRAM_BOT_TOKEN),'getFile',{file_id:post.photoFileId});
-      const dl=await fetch('https://api.telegram.org/file/bot'+String(env.TELEGRAM_BOT_TOKEN)+'/'+meta.file_path);
-      if(!dl.ok)throw new Error('Photo download HTTP '+dl.status);
-      const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ms-tiktok-')),img=path.join(dir,'source.jpg'),mp4=path.join(dir,'clip.mp4');
-      fs.writeFileSync(img,post.photoBuffer);
-      await new Promise((resolve,reject)=>{const ff=spawn('ffmpeg',['-y','-loop','1','-i',img,'-t','10','-vf','scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920','-r','30','-c:v','libx264','-pix_fmt','yuv420p','-movflags','+faststart',mp4]);let err='';ff.stderr.on('data',d=>err+=d);ff.on('error',reject);ff.on('close',code=>code===0?resolve():reject(new Error('FFmpeg failed: '+err.slice(-300))));});
-      const video=fs.readFileSync(mp4),init=await fetch('https://open.tiktokapis.com/v2/post/publish/video/init/',{method:'POST',headers:{Authorization:'Bearer '+env.TIKTOK_ACCESS_TOKEN,'Content-Type':'application/json; charset=UTF-8'},body:JSON.stringify({post_info:{title:post.body.slice(0,150),privacy_level:'PUBLIC_TO_EVERYONE',disable_duet:true,disable_comment:false,disable_stitch:true,video_cover_timestamp_ms:1000},source_info:{source:'FILE_UPLOAD',video_size:video.length,chunk_size:video.length,total_chunk_count:1}})});
-      const idata=await init.json();if(!init.ok||idata.error?.code!=='ok'||!idata.data?.upload_url)throw new Error(idata.error?.message||idata.error?.code||'TikTok init failed');
-      const put=await fetch(idata.data.upload_url,{method:'PUT',headers:{'Content-Type':'video/mp4','Content-Range':'bytes 0-'+(video.length-1)+'/'+video.length,'Content-Length':String(video.length)},body:video});
-      if(!put.ok)throw new Error('TikTok upload HTTP '+put.status);
-      fs.rmSync(dir,{recursive:true,force:true});return ['✅ TikTok: Video odesláno k publikaci (TikTok může provést moderaci)'];
-    }catch(e){return ['❌ TikTok: '+String(e.message||'API chyba').slice(0,250)];}
-  };
   const publishTargets=async(id,target)=>{
     const post=pendingPosts.get(id);if(!post)return '⚠️ Návrh už není v dočasné frontě (restart bota/fronta vypršela).';
     let results=[];
@@ -309,7 +291,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
       const command=text.split(/\s+/)[0].split('@')[0].toLowerCase();
       const splitAt=text.indexOf(' '),argument=splitAt<0?'':text.slice(splitAt+1).trim();
       if(['/start','/help'].includes(command)) {
-        await send(chatId,'MS Handwerk & Service · Marketing-Assistent\\nSende ein Foto von einer Baustelle (mit oder ohne Text) oder beschreibe kurz die ausgeführte Arbeit. Ich analysiere das Bild und erstelle einen fertigen deutschen Facebook-/Instagram-Beitrag.\\n/reklama <Thema> – Werbetext\\n/report – Pilotstatus\\n/inzerat – Kleinanzeigen-Entwürfe');
+        await send(chatId,'MS Handwerk & Service · Marketing-Assistent\\nSende ein Foto von einer Baustelle (mit oder ohne Text) oder beschreibe kurz die ausgeführte Arbeit. Ich analysiere das Bild und erstelle einen fertigen deutschen Beitrag für Facebook und Google Unternehmensprofil.\\n/reklama <Thema> – Werbetext\\n/report – Pilotstatus\\n/inzerat – Kleinanzeigen-Entwürfe');
         return;
       }
       if(command==='/inzerat') {
@@ -357,7 +339,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
         await send(chatId,statusText(status));
         return;
       }
-      if(['/banner','/banner_confirm','/werbung','/facebook','/google','/tiktok'].includes(command)) {
+      if(['/banner','/banner_confirm','/werbung','/facebook','/google'].includes(command)) {
         await send(chatId,'Shopify-Produktmarketing ist deaktiviert. Sende ein Foto oder beschreibe eine Arbeit von MS Handwerk & Service; ich erstelle den passenden Social-Media-Beitrag.');
         return;
       }
