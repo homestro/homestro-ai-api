@@ -212,43 +212,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
   };
   const publishGoogle=async post=>{
     const makeWebhook=String(env.MAKE_GOOGLE_WEBHOOK_URL||'https://hook.eu1.make.com/eo57o1eq74t8yk9urcj6y5i5pt1bjbxn').trim();
-    try{
-      const googleText=String(post.body||'').replace(/<[^>]*>/g,' ').replace(/[\u{1F000}-\u{1FAFF}\u2600-\u27BF]/gu,'').replace(/[\u0000-\u001f\u007f]/g,' ').replace(/\s+/g,' ').trim().slice(0,1500);
-      if(!googleText)throw new Error('MAKE_POST_TEXT_EMPTY');
-      let imageUrl='';
-      if(post.photoBuffer?.length){
-        const imageId=String(post.photoFileId||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10)).replace(/[^a-zA-Z0-9_-]/g,'');
-        publicTelegramMedia.set(imageId,{buffer:Buffer.from(post.photoBuffer),mime:'image/jpeg',createdAt:Date.now()});
-        while(publicTelegramMedia.size>30)publicTelegramMedia.delete(publicTelegramMedia.keys().next().value);
-        const mediaHost=String(env.RAILWAY_PUBLIC_DOMAIN||host).replace(/^https?:\/\//,'').replace(/\/$/,'');
-        imageUrl='https://'+mediaHost+'/telegram-media/'+imageId;
-      }
-      const response=await fetch(makeWebhook,{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({text:googleText,imageUrl}),signal:AbortSignal.timeout(25000),redirect:'error'});
-      const responseText=await response.text().catch(()=> '');
-      if(!response.ok)throw new Error('MAKE_WEBHOOK_HTTP_'+response.status+' '+responseText.slice(0,160));
-      console.log('[telegram] MAKE_GOOGLE_WEBHOOK_ACCEPTED '+JSON.stringify({status:response.status,imageUrl:Boolean(imageUrl),textLength:googleText.length}));
-      return ['✅ Make.com: německý příspěvek odeslán webhookem ('+response.status+')'+(imageUrl?' · veřejná URL fotky předána':' · bez fotky')];
-    }catch(e){console.warn('[telegram] MAKE_GOOGLE_WEBHOOK_FAILED '+String(e?.message||'MAKE_FAILED'));return ['❌ Make.com: '+String(e.code||e.message||'MAKE_WEBHOOK_FAILED').slice(0,180)];}
-  };
-    try{
-      const googleText=String(post.body||'').replace(/<[^>]*>/g,' ').replace(/[\u{1F000}-\u{1FAFF}\u2600-\u27BF]/gu,'').replace(/[\u0000-\u001f\u007f]/g,' ').replace(/\s+/g,' ').trim().slice(0,1500);
-      if(!googleText)throw new Error('GOOGLE_POST_TEXT_EMPTY');
-      const queued=await googleBusiness.queue({
-        service:'Haus- und Wohnungsservice',
-        city:'Kempten',
-        googleBusinessProfile:{
-          text:googleText,
-          link:'https://ms-handwerkservice.de/?utm_source=google&utm_medium=organic&utm_campaign=telegram'
-        }
-      });
-      const result=await googleBusiness.tick();
-      if(result.skipped)return ['⏸ Google MS: '+String(result.skipped)+'. Příspěvek nebyl označen jako zveřejněný.'];
-      if(result.status==='published'&&result.remoteName)return ['✅ Google Unternehmensprofil MS: potvrzeno ('+result.remoteName+')'];
-      if(result.status==='verification_pending'||result.status==='recovery_required')return ['⚠️ Google MS: odeslání čeká na ověření; opakované odeslání je zablokováno. ID '+queued.id];
-      if(result.status==='failed')return ['❌ Google MS: publikace selhala.'];
-      return ['⏳ Google MS: zařazeno do fronty; worker zatím nepotvrdil zveřejnění. ID '+queued.id];
-    }catch(e){return ['❌ Google MS: '+String(e.code||e.message||'PUBLISH_FAILED').slice(0,180)];}
-  };
+
   const publishTargets=async(id,target)=>{
     const post=pendingPosts.get(id);if(!post)return '⚠️ Návrh už není v dočasné frontě (restart bota/fronta vypršela).';
     let results=[];
