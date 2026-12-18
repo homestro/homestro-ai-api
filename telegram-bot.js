@@ -177,8 +177,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
       console.warn('[telegram] MEMORY_DATABASE_UNAVAILABLE '+String(error?.message||'PG_MODULE_UNAVAILABLE'));
     }
   } else {
-    console.warn('[telegram] DURABLE_CHAT_MEMORY_DISABLED DATABASE_URL_MISSING');
-  }
+    console.warn('[telegram] DURABLE_CHAT_MEMORY_DISABLED DATABASE_URL_MISSING');  }
   let testVideoRunning=false;
   const pendingPosts=new Map();
   const postKeyboard=id=>({inline_keyboard:[
@@ -212,7 +211,22 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
   };
   const publishGoogle=async post=>{
     const makeWebhook=String(env.MAKE_GOOGLE_WEBHOOK_URL||'https://hook.eu1.make.com/eo57o1eq74t8yk9urcj6y5i5pt1bjbxn').trim();
-
+    if(!/^https:\/\/hook\.eu1\.make\.com\//i.test(makeWebhook))return ['❌ Google: Make webhook URL není platná HTTPS adresa.'];
+    if(!post.photoBuffer)return ['❌ Google: příspěvek nemá přiloženou fotku; pošli fotku z Telegramu znovu.'];
+    const mediaId=crypto.randomUUID();
+    const mediaBuffer=Buffer.from(post.photoBuffer);
+    publicTelegramMedia.set(mediaId,{buffer:mediaBuffer,mime:'image/jpeg',createdAt:Date.now()});
+    const imageUrl='https://'+host+'/telegram-media/'+mediaId;
+    const payload={text:String(post.body||'').slice(0,1500),imageUrl};
+    try{
+      const response=await fetch(makeWebhook,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),signal:AbortSignal.timeout(20000),redirect:'error'});
+      if(!response.ok){publicTelegramMedia.delete(mediaId);return ['❌ Make webhook: HTTP '+response.status+'. Příspěvek nebyl potvrzen.'];}
+      return ['✅ Make webhook přijal POST JSON s text a imageUrl (HTTP '+response.status+'). Google publikaci musí potvrdit scénář Make.'];
+    }catch(error){
+      publicTelegramMedia.delete(mediaId);
+      return ['❌ Make webhook nedostupný: '+String(error?.message||'WEBHOOK_FAILED').slice(0,150)];
+    }
+  };
   const publishTargets=async(id,target)=>{
     const post=pendingPosts.get(id);if(!post)return '⚠️ Návrh už není v dočasné frontě (restart bota/fronta vypršela).';
     let results=[];
@@ -357,8 +371,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
       if(command==='/inzerat') {
         await sendLongMessage(chatId,'MS HANDWERK & SERVICE · KLEINANZEIGEN\n\nAlte Anzeigen bitte nach deiner Prüfung selbst entfernen und diese Texte anschließend neu einstellen. Es wird nichts automatisch gelöscht oder veröffentlicht.\n\n'+buildKleinanzeigenDrafts());
         return;
-      }
-      if(command==='/test_video') {
+      }      if(command==='/test_video') {
         if(typeof createLocalTestVideo!=='function') {
           await send(chatId,'Lokální video test není v tomto nasazení dostupný.');
           return;
