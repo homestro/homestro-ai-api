@@ -186,7 +186,11 @@ class GoogleBusinessPublisher {
     const text = cleanText(draft?.googleBusinessProfile?.text, 1500, 'INVALID_GOOGLE_POST_TEXT');
     const link = new URL(String(draft?.googleBusinessProfile?.link || ''));
     if (link.protocol !== 'https:' || link.hostname !== 'ms-handwerkservice.de' || link.username || link.password) throw error('INVALID_GOOGLE_POST_LINK', 400);
-    const imageCandidate = draft?.imageUrl || draft?.photoUrls?.[0] || draft?.localSocial?.photoUrls?.[0] || this.env.MS_GOOGLE_BUSINESS_IMAGE_URL || '';\n    let imageUrl = '';\n    if (imageCandidate) { try { const image = new URL(String(imageCandidate)); if (image.protocol !== 'https:' || image.username || image.password) throw new Error(); imageUrl = image.href; } catch { throw error('INVALID_GOOGLE_POST_IMAGE_URL', 400); } }\n    if (!imageUrl) throw error('GOOGLE_POST_IMAGE_REQUIRED', 400);\n    const payload = { text, imageUrl, link: link.href, service: cleanText(draft.service, 80, 'INVALID_SERVICE'), city: cleanText(draft.city, 80, 'INVALID_CITY') };
+    const imageCandidate = draft?.imageUrl || draft?.photoUrls?.[0] || draft?.localSocial?.photoUrls?.[0] || this.env.MS_GOOGLE_BUSINESS_IMAGE_URL || '';
+    let imageUrl = '';
+    if (imageCandidate) { try { const image = new URL(String(imageCandidate)); if (image.protocol !== 'https:' || image.username || image.password) throw new Error(); imageUrl = image.href; } catch { throw error('INVALID_GOOGLE_POST_IMAGE_URL', 400); } }
+    if (!imageUrl) throw error('GOOGLE_POST_IMAGE_REQUIRED', 400);
+    const payload = { text, imageUrl, link: link.href, service: cleanText(draft.service, 80, 'INVALID_SERVICE'), city: cleanText(draft.city, 80, 'INVALID_CITY') };
     const contentHash = sha(JSON.stringify(payload));
     const result = await this.pool.query(`INSERT INTO ${POSTS_TABLE}(id,content_hash,payload,status) VALUES($1,$2,$3,'queued') ON CONFLICT(content_hash) DO NOTHING RETURNING id`, [crypto.randomUUID(), contentHash, payload]);
     if (!result.rows[0]) throw error('GOOGLE_DUPLICATE_POST', 409);
