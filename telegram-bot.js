@@ -187,6 +187,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
     [{text:'📍 Zveřejnit pouze na Google profil',callback_data:'publish_google:'+id}],
     [{text:'🔄 Přegenerovat text',callback_data:'regen_post:'+id},{text:'❌ Zahodit',callback_data:'discard_post:'+id}]
   ]});
+  const publicTelegramMedia=new Map();
   const savePending=(chatId,body,photoBuffer=null,source='user',photoFileId=null)=>{
     const id=Date.now().toString(36)+Math.random().toString(36).slice(2,7);
     pendingPosts.set(id,{chatId:String(chatId),body:String(body),photoBuffer:photoBuffer?Buffer.from(photoBuffer):null,photoFileId,source,createdAt:Date.now()});
@@ -210,7 +211,25 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
     }catch(e){return ['❌ Facebook MS: '+String(e.code||e.message||'PUBLISH_FAILED').slice(0,180)];}
   };
   const publishGoogle=async post=>{
-    if(!googleBusiness)return ['❌ Google: MS Google publisher není dostupný'];
+    const makeWebhook=String(env.MAKE_GOOGLE_WEBHOOK_URL||'https://hook.eu1.make.com/eo57o1eq74t8yk9urcj6y5i5pt1bjbxn').trim();
+    try{
+      const googleText=String(post.body||'').replace(/<[^>]*>/g,' ').replace(/[\\u{1F000}-\\u{1FAFF}\\u2600-\\u27BF]/gu,'').replace(/[\\u0000-\\u001f\\u007f]/g,' ').replace(/\\s+/g,' ').trim().slice(0,1500);
+      if(!googleText)throw new Error('MAKE_POST_TEXT_EMPTY');
+      let imageUrl='';
+      if(post.photoBuffer?.length){
+        const imageId=String(post.photoFileId||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10)).replace(/[^a-zA-Z0-9_-]/g,'');
+        publicTelegramMedia.set(imageId,{buffer:Buffer.from(post.photoBuffer),mime:'image/jpeg',createdAt:Date.now()});
+        while(publicTelegramMedia.size>30)publicTelegramMedia.delete(publicTelegramMedia.keys().next().value);
+        const mediaHost=String(env.RAILWAY_PUBLIC_DOMAIN||host).replace(/^https?:\\/\\//,'').replace(/\\/$/,'');
+        imageUrl='https://'+mediaHost+'/telegram-media/'+imageId;
+      }
+      const response=await fetch(makeWebhook,{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({text:googleText,imageUrl}),signal:AbortSignal.timeout(25000),redirect:'error'});
+      const responseText=await response.text().catch(()=> '');
+      if(!response.ok)throw new Error('MAKE_WEBHOOK_HTTP_'+response.status+' '+responseText.slice(0,160));
+      console.log('[telegram] MAKE_GOOGLE_WEBHOOK_ACCEPTED '+JSON.stringify({status:response.status,imageUrl:Boolean(imageUrl),textLength:googleText.length}));
+      return ['✅ Make.com: německý příspěvek odeslán webhookem ('+response.status+')'+(imageUrl?' · veřejná URL fotky předána':' · bez fotky')];
+    }catch(e){console.warn('[telegram] MAKE_GOOGLE_WEBHOOK_FAILED '+String(e?.message||'MAKE_FAILED'));return ['❌ Make.com: '+String(e.code||e.message||'MAKE_WEBHOOK_FAILED').slice(0,180)];}
+  };
     try{
       const googleText=String(post.body||'').replace(/<[^>]*>/g,' ').replace(/[\u{1F000}-\u{1FAFF}\u2600-\u27BF]/gu,'').replace(/[\u0000-\u001f\u007f]/g,' ').replace(/\s+/g,' ').trim().slice(0,1500);
       if(!googleText)throw new Error('GOOGLE_POST_TEXT_EMPTY');
@@ -306,6 +325,12 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
     }
     return true;
   };
+  app.get('/telegram-media/:id',(req,res)=>{
+    const media=publicTelegramMedia.get(String(req.params.id||''));
+    if(!media||Date.now()-media.createdAt>24*60*60*1000){publicTelegramMedia.delete(String(req.params.id||''));return res.sendStatus(404);}
+    res.set('Cache-Control','public, max-age=3600, immutable');
+    res.type(media.mime).send(media.buffer);
+  });
   app.post('/webhooks/telegram',async(req,res)=>{
     if(req.get('x-telegram-bot-api-secret-token')!==secret)return res.sendStatus(401);
     const message=req.body?.message;
@@ -485,7 +510,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
       } else {
         await send(chatId,'AI odpovědi nejsou aktivní: v této službě chybí OPENAI_API_KEY.');
       }
-    })().catch(error=>console.warn('[telegram] COMMAND_FAILED '+String(error?.message||'COMMAND_FAILED')));
+    })().catch(error=>{console.warn('[telegram] COMMAND_FAILED '+String(error?.message||'COMMAND_FAILED'));void send(chatId,'❌ Verarbeitung fehlgeschlagen. Bitte erneut senden.');});
   });
   // Daily German post draft at 16:30 Europe/Berlin; durable PostgreSQL day-lock prevents duplicate generation.
   if(configuredChat&&env.DATABASE_URL) {
