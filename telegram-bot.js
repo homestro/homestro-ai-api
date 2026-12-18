@@ -213,14 +213,14 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
   const publishGoogle=async post=>{
     const makeWebhook=String(env.MAKE_GOOGLE_WEBHOOK_URL||'https://hook.eu1.make.com/eo57o1eq74t8yk9urcj6y5i5pt1bjbxn').trim();
     try{
-      const googleText=String(post.body||'').replace(/<[^>]*>/g,' ').replace(/[\\u{1F000}-\\u{1FAFF}\\u2600-\\u27BF]/gu,'').replace(/[\\u0000-\\u001f\\u007f]/g,' ').replace(/\\s+/g,' ').trim().slice(0,1500);
+      const googleText=String(post.body||'').replace(/<[^>]*>/g,' ').replace(/[\u{1F000}-\u{1FAFF}\u2600-\u27BF]/gu,'').replace(/[\u0000-\u001f\u007f]/g,' ').replace(/\s+/g,' ').trim().slice(0,1500);
       if(!googleText)throw new Error('MAKE_POST_TEXT_EMPTY');
       let imageUrl='';
       if(post.photoBuffer?.length){
         const imageId=String(post.photoFileId||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10)).replace(/[^a-zA-Z0-9_-]/g,'');
         publicTelegramMedia.set(imageId,{buffer:Buffer.from(post.photoBuffer),mime:'image/jpeg',createdAt:Date.now()});
         while(publicTelegramMedia.size>30)publicTelegramMedia.delete(publicTelegramMedia.keys().next().value);
-        const mediaHost=String(env.RAILWAY_PUBLIC_DOMAIN||host).replace(/^https?:\\/\\//,'').replace(/\\/$/,'');
+        const mediaHost=String(env.RAILWAY_PUBLIC_DOMAIN||host).replace(/^https?:\/\//,'').replace(/\/$/,'');
         imageUrl='https://'+mediaHost+'/telegram-media/'+imageId;
       }
       const response=await fetch(makeWebhook,{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({text:googleText,imageUrl}),signal:AbortSignal.timeout(25000),redirect:'error'});
