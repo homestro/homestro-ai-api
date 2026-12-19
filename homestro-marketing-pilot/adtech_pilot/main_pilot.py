@@ -110,6 +110,7 @@ class ActualOrderExpenses(BaseModel):
     order_hash: str = Field(pattern="^[a-f0-9]{64}$")
     fulfillment_eur: str = Field(pattern=r"^[0-9]{1,8}(\.[0-9]{1,2})?$")
     payment_fees_eur: str = Field(pattern=r"^[0-9]{1,8}(\.[0-9]{1,2})?$")
+    ad_spend_eur: str = Field(pattern=r"^[0-9]{1,8}(\.[0-9]{1,2})?$")
     returns_cost_eur: str = Field(pattern=r"^[0-9]{1,8}(\.[0-9]{1,2})?$")
     other_cost_eur: str = Field(pattern=r"^[0-9]{1,8}(\.[0-9]{1,2})?$")
     actual_costs_confirmed: Literal[True]
@@ -547,17 +548,11 @@ def create_app(
 
     @app.get("/pilot/economics/orders", dependencies=[Depends(require_admin)])
     async def pilot_order_cost_status():
+        from .order_economics import order_profit_rows
         from .payment_webhooks import PaymentWebhookStore, payment_database
 
-        def read():
-            with closing(PaymentWebhookStore(payment_database(os.environ)).connect()) as db:
-                rows = db.execute("SELECT o.order_hash,o.campaign,o.experiment,o.paid_at,o.blocked,"
-                                  "o.cogs IS NULL,e.order_hash IS NULL FROM pilot_order_economics o "
-                                  "LEFT JOIN pilot_order_expenses e ON e.order_hash=o.order_hash "
-                                  "ORDER BY o.paid_at DESC LIMIT 100").fetchall()
-            return {"orders": [dict(zip(("order_hash", "campaign_id", "experiment", "paid_at", "invalidated",
-                                         "unit_cost_missing", "actual_expenses_missing"), row)) for row in rows]}
-        return await asyncio.to_thread(read)
+        store = PaymentWebhookStore(payment_database(os.environ))
+        return await asyncio.to_thread(order_profit_rows, store, limit=100)
 
     @app.post("/pilot/economics/expenses", dependencies=[Depends(require_admin)])
     async def actual_order_expenses(body: ActualOrderExpenses):
@@ -569,11 +564,13 @@ def create_app(
             with closing(PaymentWebhookStore(payment_database(os.environ)).connect()) as db, db:
                 if not db.execute("SELECT 1 FROM pilot_order_economics WHERE order_hash=?", (body.order_hash,)).fetchone():
                     raise HTTPException(404, "UNKNOWN_ATTRIBUTED_ORDER")
-                db.execute("INSERT INTO pilot_order_expenses VALUES (?,?,?,?,?,?) ON CONFLICT(order_hash) DO UPDATE SET "
+                db.execute("INSERT INTO pilot_order_expenses "
+                           "(order_hash,fulfillment,fees,returns_cost,other_cost,recorded_at,ad_spend) "
+                           "VALUES (?,?,?,?,?,?,?) ON CONFLICT(order_hash) DO UPDATE SET "
                            "fulfillment=excluded.fulfillment,fees=excluded.fees,returns_cost=excluded.returns_cost,"
-                           "other_cost=excluded.other_cost,recorded_at=excluded.recorded_at",
+                           "other_cost=excluded.other_cost,recorded_at=excluded.recorded_at,ad_spend=excluded.ad_spend",
                            (body.order_hash, body.fulfillment_eur, body.payment_fees_eur, body.returns_cost_eur,
-                            body.other_cost_eur, datetime.now(UTC).isoformat()))
+                            body.other_cost_eur, datetime.now(UTC).isoformat(), body.ad_spend_eur))
             return {"recorded": True, "budget_writes": False, "scale_authorized": False}
         return await asyncio.to_thread(write)
 
