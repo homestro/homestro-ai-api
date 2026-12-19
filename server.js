@@ -1974,6 +1974,20 @@ void Promise.resolve(registerTelegramBot(app,{
  }
 })).catch(error=>console.warn('[telegram] INITIALIZATION_FAILED '+String(error?.message||'INIT_FAILED')));
 const msHandwerkPipeline=require('./jarvis_agents/ms-handwerk-pipeline');
+app.get('/public/ms-handwerk-latest.jpg',(req,res)=>{
+ const fs=require('node:fs');
+ const path=require('node:path');
+ const imageFile=path.join(msHandwerkPipeline.DATA_DIR,'ms-handwerk-latest.jpg');
+ try{
+  if(!fs.existsSync(imageFile)||!fs.statSync(imageFile).isFile()||fs.statSync(imageFile).size<1024){
+   return res.status(404).type('text/plain').send('MS_HANDWERK_PREVIEW_NOT_FOUND');
+  }
+  res.set('Cache-Control','no-store');
+  return res.type('jpg').sendFile(imageFile);
+ }catch{
+  return res.status(404).type('text/plain').send('MS_HANDWERK_PREVIEW_NOT_FOUND');
+ }
+});
 let msHandwerkManualRunPromise=null;
 let msHandwerkManualRunCompleted=false;
 app.post('/api/ms-handwerk/run-now',apiKey,async(req,res)=>{
