@@ -7,7 +7,7 @@ const STATE_TABLE = 'ms_gbp_oauth_states';
 const CONNECTION_TABLE = 'ms_gbp_connections';
 const POSTS_TABLE = 'ms_gbp_posts';
 const DAILY_TABLE = 'ms_gbp_daily_cycles';
-const MAKE_WEBHOOK_URL = 'https://hook.eu1.make.com/eo57o1eq74t8yk9urcj6y5i5pt1bjbxn';
+const MAKE_WEBHOOK_URL = String(process.env.GOOGLE_BUSINESS_MAKE_WEBHOOK_URL || '').trim();
 
 function error(code, status = 503) { return Object.assign(new Error(code), { code, status }); }
 function sha(value) { return crypto.createHash('sha256').update(String(value)).digest('hex'); }
@@ -277,6 +277,7 @@ class GoogleBusinessPublisher {
         if (!post) return { skipped: 'QUEUE_EMPTY' };
         await client.query(`UPDATE ${POSTS_TABLE} SET status='publishing',updated_at=now() WHERE id=$1`, [post.id]);
         try {
+          if (!MAKE_WEBHOOK_URL) throw error('GOOGLE_BUSINESS_MAKE_WEBHOOK_NOT_CONFIGURED', 503);
           const response = await this.fetch(MAKE_WEBHOOK_URL, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
