@@ -39,6 +39,8 @@ async function deliverReadyToPost(result) {
     ffmpeg.once('close', resolve);
   });
   if (renderCode !== 0 || !fs.existsSync(imageFile)) return {readyToPost: false, skipped: 'TELEGRAM_PREVIEW_IMAGE_FAILED'};
+  const publicPreviewFile = path.join(DATA_DIR, 'ms-handwerk-latest.jpg');
+  fs.copyFileSync(imageFile, publicPreviewFile);
   const caption = [
     'HOTOVÝ NÁVRH K PUBLIKACI · MS HANDWERK & SERVICE',
     '',
@@ -128,6 +130,11 @@ async function runIfDue() {
   return generate({render: true});
 }
 function registerAssetRoute(app) {
+  app.get('/public/ms-handwerk-latest.jpg', (req, res) => {
+    const file = path.join(DATA_DIR, 'ms-handwerk-latest.jpg');
+    if (!fs.existsSync(file)) return res.sendStatus(404);
+    res.type('image/jpeg').set('Cache-Control', 'public, max-age=300').sendFile(file);
+  });
   app.get('/ms-handwerk-assets/:filename', (req, res) => {
     const name = String(req.params.filename || '');
     if (!/^ms-handwerk-\d{4}-\d{2}-\d{2}-[a-f0-9]+\.mp4$/.test(name)) return res.sendStatus(404);
