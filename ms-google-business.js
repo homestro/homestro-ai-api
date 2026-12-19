@@ -8,6 +8,7 @@ const CONNECTION_TABLE = 'ms_gbp_connections';
 const POSTS_TABLE = 'ms_gbp_posts';
 const DAILY_TABLE = 'ms_gbp_daily_cycles';
 const MAKE_WEBHOOK_URL = String(process.env.GOOGLE_BUSINESS_MAKE_WEBHOOK_URL || '').trim();
+const MS_HANDWERK_PUBLIC_IMAGE_URL = 'https://homestro-ai-api-fixed-current-production.up.railway.app/public/ms-handwerk-latest.jpg';
 
 function error(code, status = 503) { return Object.assign(new Error(code), { code, status }); }
 function sha(value) { return crypto.createHash('sha256').update(String(value)).digest('hex'); }
@@ -186,7 +187,7 @@ class GoogleBusinessPublisher {
     const text = cleanText(draft?.googleBusinessProfile?.text, 1500, 'INVALID_GOOGLE_POST_TEXT');
     const link = new URL(String(draft?.googleBusinessProfile?.link || ''));
     if (link.protocol !== 'https:' || link.hostname !== 'ms-handwerkservice.de' || link.username || link.password) throw error('INVALID_GOOGLE_POST_LINK', 400);
-    const imageCandidate = draft?.imageUrl || draft?.photoUrls?.[0] || draft?.localSocial?.photoUrls?.[0] || this.env.MS_GOOGLE_BUSINESS_IMAGE_URL || '';
+    const imageCandidate = draft?.imageUrl || draft?.photoUrls?.[0] || draft?.localSocial?.photoUrls?.[0] || this.env.MS_GOOGLE_BUSINESS_IMAGE_URL || MS_HANDWERK_PUBLIC_IMAGE_URL;
     let imageUrl = '';
     if (imageCandidate) { try { const image = new URL(String(imageCandidate)); if (image.protocol !== 'https:' || image.username || image.password) throw new Error(); imageUrl = image.href; } catch { throw error('INVALID_GOOGLE_POST_IMAGE_URL', 400); } }
     if (!imageUrl) throw error('GOOGLE_POST_IMAGE_REQUIRED', 400);
