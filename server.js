@@ -1973,6 +1973,43 @@ void Promise.resolve(registerTelegramBot(app,{
   return products;
  }
 })).catch(error=>console.warn('[telegram] INITIALIZATION_FAILED '+String(error?.message||'INIT_FAILED')));
+const msHandwerkPipeline=require('./jarvis_agents/ms-handwerk-pipeline');
+let msHandwerkManualRunPromise=null;
+let msHandwerkManualRunCompleted=false;
+app.post('/api/ms-handwerk/run-now',apiKey,async(req,res)=>{
+ if(msHandwerkManualRunCompleted)return res.status(409).json({ok:false,error:'MANUAL_RUN_ALREADY_COMPLETED'});
+ if(msHandwerkManualRunPromise)return res.status(409).json({ok:false,error:'MANUAL_RUN_ALREADY_IN_PROGRESS'});
+ msHandwerkManualRunPromise=(async()=>{
+  const webhookUrl=String(process.env.GOOGLE_BUSINESS_MAKE_WEBHOOK_URL||'').trim();
+  if(!webhookUrl)throw Object.assign(new Error('GOOGLE_BUSINESS_MAKE_WEBHOOK_URL_REQUIRED'),{status:503});
+  let webhook;
+  try{webhook=new URL(webhookUrl);}catch{throw Object.assign(new Error('MAKE_WEBHOOK_URL_INVALID'),{status:503});}
+  if(webhook.protocol!=='https:'||webhook.hostname!=='hook.eu1.make.com'||webhook.username||webhook.password)throw Object.assign(new Error('MAKE_WEBHOOK_URL_NOT_ALLOWED'),{status:503});
+  const result=await msHandwerkPipeline.generate({render:true});
+  if(!result||result.ok===false||!result.bundle?.video?.caption)throw Object.assign(new Error(result?.reason||'MS_HANDWERK_GENERATION_FAILED'),{status:502});
+  const fs=require('node:fs');
+  const path=require('node:path');
+  const imageFile=path.join(msHandwerkPipeline.DATA_DIR,'ms-handwerk-latest.jpg');
+  if(!fs.existsSync(imageFile)||fs.statSync(imageFile).size<1024)throw Object.assign(new Error('MS_HANDWERK_PREVIEW_FILE_MISSING'),{status:502});
+  const publicHost=String(process.env.RAILWAY_PUBLIC_DOMAIN||'homestro-ai-api-fixed-current-production.up.railway.app').replace(/^https?:\\/\\//,'').replace(/\\/$/,'');
+  if(!/^[a-z0-9.-]+$/i.test(publicHost))throw Object.assign(new Error('RAILWAY_PUBLIC_DOMAIN_INVALID'),{status:503});
+  const imageUrl='https://'+publicHost+'/public/ms-handwerk-latest.jpg';
+  const imageCheck=await fetch(imageUrl,{method:'GET',redirect:'error',signal:AbortSignal.timeout(15000)});
+  if(imageCheck.status!==200||!String(imageCheck.headers.get('content-type')||'').toLowerCase().startsWith('image/jpeg'))throw Object.assign(new Error('MS_HANDWERK_IMAGE_HTTP_'+imageCheck.status),{status:502});
+  const text=String(result.bundle.video.caption).replace(/[\\u0000-\\u001f\\u007f]/g,' ').replace(/\\s+/g,' ').trim();
+  if(!text||text.length>1500)throw Object.assign(new Error('MS_HANDWERK_POST_TEXT_INVALID'),{status:502});
+  const response=await fetch(webhook.href,{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({text,imageUrl}),redirect:'error',signal:AbortSignal.timeout(25000)});
+  const responseText=await response.text().catch(()=>'');
+  if(!response.ok)throw Object.assign(new Error('MAKE_WEBHOOK_HTTP_'+response.status),{status:502});
+  msHandwerkManualRunCompleted=true;
+  console.log('[ms-handwerk] MANUAL_RUN_SENT_TO_MAKE '+JSON.stringify({httpStatus:response.status,imageHttpStatus:imageCheck.status,imageUrl,googlePublished:false}));
+  return {ok:true,generated:true,imageHttpStatus:imageCheck.status,imageUrl,makeHttpStatus:response.status,makeResponse:responseText.slice(0,300),googlePublished:false,telegramDraft:result.readyToPost?.readyToPost===true};
+ })();
+ try{res.status(200).json(await msHandwerkManualRunPromise);}
+ catch(error){console.error('[ms-handwerk] MANUAL_RUN_FAILED '+String(error?.message||'FAILED').slice(0,160));res.status(error.status||502).json({ok:false,error:String(error?.message||'MS_HANDWERK_RUN_FAILED').slice(0,160)});}
+ finally{msHandwerkManualRunPromise=null;}
+});
+
 try {
  const msHandwerkPipeline=require('./jarvis_agents/ms-handwerk-pipeline');
  const msHandwerkSchedulerStarted=msHandwerkPipeline.startDailyScheduler({runOnBoot:true,app});
