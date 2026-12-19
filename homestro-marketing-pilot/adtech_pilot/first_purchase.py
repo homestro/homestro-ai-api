@@ -143,7 +143,16 @@ class FirstPurchaseController:
         scope = env.get('PILOT_FIRST_PURCHASE_CAMPAIGN_ID', '')
         if not re.fullmatch(r'\d{4,30}', scope) or campaign != scope:
             return {'status': 'blocked', 'reason': 'EXACT_OWNED_CAMPAIGN_SCOPE_REQUIRED', 'activation_performed': False}
-        consent = self.store.authorize(campaign, now)
+        try:
+            consent = self.store.authorize(campaign, now)
+        except ValueError as exc:
+            if str(exc) != 'PERSISTED_CONSENT_SCOPE_MISMATCH':
+                raise
+            # A prior consent record belongs to a different campaign or terms.
+            # Never overwrite it or infer fresh authorization; stop this cycle safely.
+            return {'status': 'blocked', 'reason': 'PERSISTED_CONSENT_SCOPE_MISMATCH',
+                    'activation_performed': False, 'consent_recorded': False,
+                    'manual_review_required': True}
         account, token, pixel, page = (env.get(k, '') for k in ('META_AD_ACCOUNT_ID', 'META_ACCESS_TOKEN', 'META_PIXEL_ID', 'META_PAGE_ID'))
         version = env.get('META_API_VERSION', 'v26.0')
         if not re.fullmatch(r'act_\d{4,30}', account) or not token or not re.fullmatch(r'v\d+\.\d+', version):
