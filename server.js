@@ -1991,7 +1991,7 @@ app.post('/api/ms-handwerk/run-now',apiKey,async(req,res)=>{
   const path=require('node:path');
   const imageFile=path.join(msHandwerkPipeline.DATA_DIR,'ms-handwerk-latest.jpg');
   if(!fs.existsSync(imageFile)||fs.statSync(imageFile).size<1024)throw Object.assign(new Error('MS_HANDWERK_PREVIEW_FILE_MISSING'),{status:502});
-  const publicHost=String(process.env.RAILWAY_PUBLIC_DOMAIN||'homestro-ai-api-fixed-current-production.up.railway.app').replace(/^https?:\\/\\//,'').replace(/\\/$/,'');
+  const publicHost=String(process.env.RAILWAY_PUBLIC_DOMAIN||'homestro-ai-api-fixed-current-production.up.railway.app').replace(/^https?:\/\//,'').replace(/\/$/,'');
   if(!/^[a-z0-9.-]+$/i.test(publicHost))throw Object.assign(new Error('RAILWAY_PUBLIC_DOMAIN_INVALID'),{status:503});
   const imageUrl='https://'+publicHost+'/public/ms-handwerk-latest.jpg';
   const imageCheck=await fetch(imageUrl,{method:'GET',redirect:'error',signal:AbortSignal.timeout(15000)});
