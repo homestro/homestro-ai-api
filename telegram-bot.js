@@ -61,7 +61,7 @@ function statusText(status={}) {
     '',
     'Bezahlte Werbung: '+(locked?'GESPERRT · 0 €':'NICHT FREIGEGEBEN'),
     'Hinweis: Dieser Bot erstellt Vorschläge. Er aktiviert keine bezahlten Kampagnen.'
-  ].join('\\n');
+  ].join('\n');
 }
 
 function msHandwerkAdDraft(topic) {
@@ -80,7 +80,7 @@ function msHandwerkAdDraft(topic) {
     'MS Handwerk & Service in Kempten und Umgebung: '+subject+'. Zuverlässige Ausführung und persönliche Abstimmung. Kontakt: 0176 36336476.',
     '',
     'Hinweis: Entwürfe, nicht veröffentlicht. Keine bezahlte Anzeige aktiviert.'
-  ].join('\\\\n');
+  ].join('\n');
 }
 
 const KLEINANZEIGEN_CYCLE_MS=14*24*60*60*1000;
@@ -329,13 +329,13 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
           if(!apiKey){await send(callbackChatId,'⚠️ Chybí OPENAI_API_KEY v Railway; text nelze přegenerovat.');return;}
           const response=await fetch('https://api.openai.com/v1/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+apiKey,'Content-Type':'application/json'},body:JSON.stringify({model:'gpt-4o-mini',temperature:0.55,max_tokens:900,messages:[
             {role:'system',content:'Schreibe einen neuen, aufmerksamkeitsstarken deutschen Social-Media-Beitrag für MS Handwerk & Service in Kempten (Allgäu). Erlaubte Leistungen: Dachreinigung, Entrümpelung & Haushaltsauflösung (Wohnungen, Keller, Dachböden, Garagen und Nachlässe), Reinigungsarbeiten & Hausmeisterservice, Küchenmontage & Möbelaufbau, Bodenverlegung (Vinyl & Laminat), Terrassenarbeiten und Terrassenverlegung, Gartenservice sowie Kleinreparaturen. Keine Malerarbeiten, keine erfundenen Projektangaben, Preise oder Garantien. Nenne Kontakt 0176 36336476 und lokale Hashtags #Kempten #Allgäu #Handwerk #Dachreinigung #Terrassenbau #Terrassenarbeiten #Gartenservice #Entrümpelung #Haushaltsauflösung #Hausmeisterservice #Reinigung #Küchenmontage #Möbelaufbau #Vinyl #Laminat #Bodenverlegung #Kleinreparaturen. Gib nur den fertigen Beitrag zurück.'},
-            {role:'user',content:'Formuliere diesen Beitrag neu, ohne Fakten hinzuzufügen:\\n\\n'+post.body}
+            {role:'user',content:'Formuliere diesen Beitrag neu, ohne Fakten hinzuzufügen:\n\n'+post.body}
           ]}),signal:AbortSignal.timeout(25000)});
           const result=await response.json();
           if(!response.ok||!result.choices?.[0]?.message?.content)throw new Error(result.error?.message||'OpenAI Regenerierung fehlgeschlagen');
           post.body=String(result.choices[0].message.content).slice(0,MAX_MESSAGE_LENGTH);
           pendingPosts.set(id,post);
-          await send(callbackChatId,'🔄 NEUER ENTWURF · MS HANDWERK & SERVICE\\n\\n'+post.body,postKeyboard(id));
+          await send(callbackChatId,'🔄 NEUER ENTWURF · MS HANDWERK & SERVICE\n\n'+post.body,postKeyboard(id));
           return;
         }
         const result=await publishTargets(id,action);
@@ -358,14 +358,14 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
       if(!configuredChat) {
         if(/^\/(start|whoami)(?:\s|$)/i.test(text)) {
           await send(chatId,'Telegram-Webhook funktioniert. Deine Chat-ID lautet: '+chatId+
-            '\\nTrage diese Zahl als TELEGRAM_CHAT_ID in Railway ein und starte den Dienst neu.');
+            '\nTrage diese Zahl als TELEGRAM_CHAT_ID in Railway ein und starte den Dienst neu.');
         }
         return;
       }
       const command=text.split(/\s+/)[0].split('@')[0].toLowerCase();
       const splitAt=text.indexOf(' '),argument=splitAt<0?'':text.slice(splitAt+1).trim();
       if(['/start','/help'].includes(command)) {
-        await send(chatId,'MS Handwerk & Service · Marketing-Assistent\\nSende ein Foto von einer Baustelle (mit oder ohne Text) oder beschreibe kurz die ausgeführte Arbeit. Ich analysiere das Bild und erstelle einen fertigen deutschen Beitrag für Facebook und Google Unternehmensprofil.\\n/reklama <Thema> – Werbetext\\n/report – Pilotstatus\\n/inzerat – Kleinanzeigen-Entwürfe');
+        await send(chatId,'MS Handwerk & Service · Marketing-Assistent\nSende ein Foto von einer Baustelle (mit oder ohne Text) oder beschreibe kurz die ausgeführte Arbeit. Ich analysiere das Bild und erstelle einen fertigen deutschen Beitrag für Facebook und Google Unternehmensprofil.\n/reklama <Thema> – Werbetext\n/report – Pilotstatus\n/inzerat – Kleinanzeigen-Entwürfe');
         return;
       }
       if(command==='/inzerat') {
@@ -397,7 +397,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
             'Pixel format: '+(s.pixelFormat??'n/a'),
             'Placená generace: NE · 0 USD',
             'Shopify import / publikování: NE'
-          ].join('\\n'));
+          ].join('\n'));
           console.log('[telegram] TEST_VIDEO_SUCCESS '+JSON.stringify(s));
         } catch(error) {
           console.warn('[telegram] TEST_VIDEO_FAILED '+String(error?.message||'FAILED'));
@@ -475,11 +475,11 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
             } catch(memoryError) { console.warn('[telegram] MEMORY_SAVE_FAILED '+String(memoryError?.message||'DATABASE_ERROR')); }
           }
           const postId=savePending(chatId,String(answer).slice(0,MAX_MESSAGE_LENGTH),photoBuffer,'user',hasPhoto?message.photo[message.photo.length-1].file_id:null);
-          await send(chatId,'SCHVÁLIT PŘÍSPĚVEK · MS HANDWERK & SERVICE\\n\\n'+String(answer).slice(0,MAX_MESSAGE_LENGTH)+'\\n\\nNávrh je uložen do dočasné fronty. Vyber publikování:',postKeyboard(postId));
+          await send(chatId,'SCHVÁLIT PŘÍSPĚVEK · MS HANDWERK & SERVICE\n\n'+String(answer).slice(0,MAX_MESSAGE_LENGTH)+'\n\nNávrh je uložen do dočasné fronty. Vyber publikování:',postKeyboard(postId));
         } catch(error) {
           console.warn('[telegram] AI_REPLY_FAILED '+JSON.stringify({httpStatus:error?.httpStatus||null,providerCode:error?.providerCode||null,message:String(error?.message||'AI_REPLY_FAILED').slice(0,600)}));
           if(command==='/reklama') {
-            await send(chatId,msHandwerkAdDraft(argument)+'\\\\n\\\\nOpenAI odpověď selhala: '+String(error?.message||'neznámá chyba')+'. Toto je bezpečný šablonový návrh.');
+            await send(chatId,msHandwerkAdDraft(argument)+'\n\nOpenAI odpověď selhala: '+String(error?.message||'neznámá chyba')+'. Toto je bezpečný šablonový návrh.');
           } else {
             await send(chatId,'Zprávu jsem přijal, ale OpenAI API vrátilo chybu: '+String(error?.message||'neznámá chyba')+'. /report funguje nezávisle na OpenAI.');
           }
@@ -512,7 +512,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
             const d=await ai.json();if(ai.ok&&d.choices?.[0]?.message?.content)body=d.choices[0].message.content;
           }catch(e){console.warn('[telegram] DAILY_OPENAI_FALLBACK '+String(e.message||'AI_ERROR'));}
           const id=savePending(configuredChat,body,null,'daily');
-          const sent=await send(configuredChat,'📅 TAGESBEITRAG · '+day+' · MS HANDWERK & SERVICE\\n\\n'+body+'\\n\\nMit 1 Klick freigeben:',postKeyboard(id));
+          const sent=await send(configuredChat,'📅 TAGESBEITRAG · '+day+' · MS HANDWERK & SERVICE\n\n'+body+'\n\nMit 1 Klick freigeben:',postKeyboard(id));
           await dailyPool.query("UPDATE telegram_daily_post_schedule SET post_id=$2,status=$3 WHERE post_date=$1",[day,id,sent?'pending_approval':'telegram_send_failed']);
           console.log('[telegram] DAILY_POST_CREATED '+JSON.stringify({day,postId:id,telegramSent:sent,topic}));
         }catch(e){console.warn('[telegram] DAILY_POST_TICK_FAILED '+String(e.message||'FAILED'));}
@@ -537,7 +537,7 @@ function registerTelegramBot(app,{env=process.env,getStatus,createLocalTestVideo
           const due=await client.query("SELECT next_due_at FROM telegram_reminder_schedule WHERE reminder_key=$1 AND next_due_at<=now() FOR UPDATE SKIP LOCKED",[key]);
           if(due.rows.length) {
             const drafts=kleinanzeigenDrafts();
-            const message='ERINNERUNG · KLEINANZEIGEN · MS HANDWERK & SERVICE\\nEs ist Zeit, deine alten Anzeigen zu prüfen, selbst zu löschen und die folgenden frischen Varianten neu einzustellen. Der Bot löscht und veröffentlicht nichts automatisch.\\n\\n'+drafts.join('\\n\\n━━━━━━━━━━━━━━━━\\n\\n');
+            const message='ERINNERUNG · KLEINANZEIGEN · MS HANDWERK & SERVICE\nEs ist Zeit, deine alten Anzeigen zu prüfen, selbst zu löschen und die folgenden frischen Varianten neu einzustellen. Der Bot löscht und veröffentlicht nichts automatisch.\n\n'+drafts.join('\n\n━━━━━━━━━━━━━━━━\n\n');
             const sent=await sendLongMessage(configuredChat,message);
             if(sent)await client.query("UPDATE telegram_reminder_schedule SET next_due_at=GREATEST(next_due_at+interval '14 days',now()+interval '14 days'),updated_at=now() WHERE reminder_key=$1",[key]);
           }
