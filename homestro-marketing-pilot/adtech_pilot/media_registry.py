@@ -158,22 +158,23 @@ class MediaRegistry:
 
         own = client is None
         client = client or httpx.AsyncClient(timeout=httpx.Timeout(20, connect=5), follow_redirects=False)
+        candidate_assets = [item for item in EXISTING_ASSETS if item.get('scope_status') != 'out_of_scope']
         imported = {item['job_id'] for item in self.list() if item['file_available']}
         results = []
         try:
-            for record in [item for item in EXISTING_ASSETS if item['job_id'] in imported]:
+            for record in [item for item in candidate_assets if item['job_id'] in imported]:
                 await self.import_one(record, products, client=client)
-            for record in [item for item in EXISTING_ASSETS if item['job_id'] not in imported][:limit]:
+            for record in [item for item in candidate_assets if item['job_id'] not in imported][:limit]:
                 try:
                     async with asyncio.timeout(30):
                         results.append(await self.import_one(record, products, client=client))
                 except (ValueError, OSError, TimeoutError, httpx.HTTPError, subprocess.SubprocessError) as exc:
                     results.append({'job_id': record['job_id'], 'state': 'import_unavailable', 'error_type': type(exc).__name__})
             rows = self.list()
-            return {'existing_output_count': len(EXISTING_ASSETS), 'stored_count': len(rows),
+            return {'existing_output_count': len(candidate_assets), 'out_of_scope_count': len(EXISTING_ASSETS) - len(candidate_assets), 'stored_count': len(rows),
                 'stored_images': sum(row['kind'] == 'image' for row in rows),
                 'stored_videos': sum(row['kind'] == 'video' for row in rows),
-                'remaining_imports': len(EXISTING_ASSETS) - len(rows), 'results': results,
+                'remaining_imports': len(candidate_assets) - len(rows), 'results': results,
                 'review_queue_count': len(rows), 'available_files': sum(row['file_available'] for row in rows),
                 'matched_assets': sum(bool(row['matched_product_ids']) for row in rows),
                 'requires_mapping': sum(not row['matched_product_ids'] for row in rows),
