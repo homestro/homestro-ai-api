@@ -121,8 +121,12 @@ def initialize(db):
         CREATE TABLE IF NOT EXISTS pilot_order_fingerprints (order_hash TEXT PRIMARY KEY, digest TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS pilot_order_expenses (
           order_hash TEXT PRIMARY KEY, fulfillment TEXT NOT NULL, fees TEXT NOT NULL,
-          returns_cost TEXT NOT NULL, other_cost TEXT NOT NULL, recorded_at TEXT NOT NULL);
+          returns_cost TEXT NOT NULL, other_cost TEXT NOT NULL, recorded_at TEXT NOT NULL,
+          ad_spend TEXT);
     ''')
+    expense_columns = {row[1] for row in db.execute('PRAGMA table_info(pilot_order_expenses)')}
+    if 'ad_spend' not in expense_columns:
+        db.execute('ALTER TABLE pilot_order_expenses ADD COLUMN ad_spend TEXT')
     columns = {row[1] for row in db.execute('PRAGMA table_info(pilot_order_economics)')}
     if 'channel' not in columns:
         db.execute("ALTER TABLE pilot_order_economics ADD COLUMN channel TEXT NOT NULL DEFAULT 'meta'")
@@ -264,6 +268,56 @@ def economics_summary(store, campaign, spend_eur=0, *, channel='meta', window_st
             'costs_complete': complete, 'ad_spend_available': spend_eur is not None, 'attribution_method': 'signed_landing_url_observation',
             'causal_attribution_verified': False, 'net_profit_verified': False,
             'scale_authorized': False}
+
+
+def order_profit_rows(store, *, limit=100):
+    """Return per-order profit only when revenue, unit cost, shipping, fees and ad spend are known."""
+    limit = max(1, min(int(limit), 100))
+    with closing(store.connect()) as db:
+        rows = db.execute(
+            "SELECT o.order_hash,o.campaign,o.channel,o.paid_at,o.net_revenue,o.cogs,o.blocked,"
+            "e.fulfillment,e.fees,e.ad_spend "
+            "FROM pilot_order_economics o LEFT JOIN pilot_order_expenses e ON e.order_hash=o.order_hash "
+            "ORDER BY o.paid_at DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+    orders = []
+    profits = []
+    complete = True
+    for row in rows:
+        order_hash, campaign, channel, paid_at, revenue, cogs, blocked, shipping, fees, ad_spend = row
+        values = (revenue, cogs, shipping, fees, ad_spend)
+        valid = not blocked and all(value is not None for value in values)
+        profit = None
+        if valid:
+            profit = (Decimal(revenue) - Decimal(cogs) - Decimal(shipping)
+                      - Decimal(fees) - Decimal(ad_spend))
+            profits.append(profit)
+        else:
+            complete = False
+        orders.append({
+            "order_hash": order_hash,
+            "campaign_id": campaign,
+            "channel": channel,
+            "paid_at": paid_at,
+            "invalidated": bool(blocked),
+            "order_revenue_after_vat_eur": revenue,
+            "purchase_cost_eur": cogs,
+            "shipping_eur": shipping,
+            "payment_gateway_fees_eur": fees,
+            "ad_spend_eur": ad_spend,
+            "net_profit_eur": str(profit) if profit is not None else None,
+            "costs_complete": valid,
+            "formula": "order_revenue_after_vat - purchase_cost - shipping - payment_gateway_fees - ad_spend",
+        })
+    return {
+        "orders": orders,
+        "order_count": len(orders),
+        "orders_with_complete_costs": len(profits),
+        "net_profit_eur": str(sum(profits, Decimal("0"))) if orders and complete else None,
+        "net_profit_complete": bool(orders) and complete,
+        "revenue_basis": "Shopify order revenue excluding VAT",
+    }
 
 
 async def sync_unit_costs(store, *, env=None, client=None):
