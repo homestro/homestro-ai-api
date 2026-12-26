@@ -153,6 +153,14 @@ class MediaRegistry:
             if temporary:
                 temporary.unlink(missing_ok=True)
 
+    def _quarantine(self, job):
+        with closing(self.audit._connect()) as db, db:
+            row = json.loads(db.execute('SELECT payload FROM pilot_imported_media WHERE job=?', (job,)).fetchone()[0])
+            row['matched_product_ids'] = []
+            row['state'] = 'product_mapping_required'
+            row['blockers'] = sorted(set(row.get('blockers', [])) | {'PRODUCT_MAPPING_CONFLICT'})
+            db.execute('UPDATE pilot_imported_media SET payload=? WHERE job=?', (json.dumps(row), job))
+
     async def seed_existing(self, products, *, client=None, limit=3):
         from .existing_media import EXISTING_ASSETS
 
@@ -163,7 +171,16 @@ class MediaRegistry:
         results = []
         try:
             for record in [item for item in candidate_assets if item['job_id'] in imported]:
-                await self.import_one(record, products, client=client)
+                try:
+                    await self.import_one(record, products, client=client)
+                except ValueError as exc:
+                    if str(exc) != 'EXISTING_JOB_PRODUCT_MAPPING_CHANGED':
+                        raise
+                    # One changed mapping must not stop the whole marketing cycle. Keep the
+                    # stored URL and hold that asset back until someone reviews it.
+                    self._quarantine(record['job_id'])
+                    results.append({'job_id': record['job_id'], 'state': 'import_unavailable',
+                                    'error_type': type(exc).__name__, 'reason': str(exc)})
             for record in [item for item in candidate_assets if item['job_id'] not in imported][:limit]:
                 try:
                     async with asyncio.timeout(30):

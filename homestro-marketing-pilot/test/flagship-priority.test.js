@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {catalogDecision} from '../modules/catalog-brain.js';
 import {buildSalesPlan} from '../modules/ads-sales-plan.js';
-import {GoogleTrends} from '../modules/trends.js';
 import {GeneratedVideoDrafts} from '../modules/generative-video.js';
 import {carouselAssetKey} from '../modules/media.js';
 import {isPriorityProduct} from '../modules/flagship.js';
@@ -45,22 +44,6 @@ test('Erazer XP6 ranks first in the catalog and reuses its existing Shopify vide
   assert.equal(priority.creativeBrief.videoSource,'shopify');
   assert.equal(priority.paidGenerationAuthorized,false);
   assert.equal(priority.adSpendEUR,0);
-});
-
-test('Google Trends gives the XP6 first pass an audio and translation relevance boost',async()=>{
-  const terms=['Erazer XP6 Bluetooth Kopfhörer Übersetzer','Geschenkideen zum Geburtstag','Wetter Deutschland','Aktuelle Nachrichten heute',
-    'Neue Filme im Kino','Fußball Ergebnisse','Rezept schnelle Küche','Urlaub Angebote Sommer','Smartphone Technik Trends','Konzert Tickets',
-    'Weihnachtsgeschenke Familie','Sprachübersetzer online','Bluetooth Kopfhörer Test','Laptop Angebote','Mode Herbst',
-    'Stau Verkehr heute','Euro Wechselkurs','Künstliche Intelligenz','Kopfhörer Geschenkidee','Deutschland Wahl'];
-  const rss=terms.map((title,i)=>`<item><title>${title}</title><ht:approx_traffic>${1000-i*10}</ht:approx_traffic></item>`).join('');
-  const trends=new GoogleTrends({geos:['DE','AT'],fetchImpl:async url=>new Response(rss,{status:200})});
-  const xp6={title:'KI-Kopfhörer Lenovo Erazer XP6 mit Bluetooth 5.4 und IPX5',url:'https://homestro.de/products/erazer-xp6'};
-  const result=await trends.optimize(xp6,{title:xp6.title,seoTitle:xp6.title,searchTitle:xp6.title,seoDescription:'Kabellose Kopfhörer entdecken.'});
-  assert.equal(result.matchedQuery,terms[0]);
-  assert.equal(result.priorityProduct,'Erazer XP6');
-  assert.ok(result.flagshipBoost>0);
-  assert.ok(result.matchedTrendGroups.includes('audio'));
-  assert.ok(result.matchedTrendGroups.includes('translation'));
 });
 
 test('Meta draft ranks Erazer XP6 first and uses its existing video with zero spend',()=>{

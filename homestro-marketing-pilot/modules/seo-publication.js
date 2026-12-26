@@ -23,6 +23,8 @@ function clean(value) {
 export function productSeoInput(raw, copy) {
   if(!raw?.id || !['ACTIVE','DRAFT','ARCHIVED'].includes(raw.status) ||
     (raw.tags||[]).some(t=>/^homestro-(?:ai|qa)-rejected$/i.test(String(t).trim())) || !copy) return null;
+  // Copy saved by the removed trends module appended unrelated news queries. Never publish it.
+  if(/Aktuell gesucht:/i.test(String(copy.seoDescription||''))) return null;
   const metafields=[];
   for(const field of SEO_FIELDS) {
     const value=clean(copy[field.source]);

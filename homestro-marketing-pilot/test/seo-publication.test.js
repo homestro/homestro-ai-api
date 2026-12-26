@@ -114,3 +114,7 @@ test('rotates a persistent cursor through the whole eligible Shopify catalog in 
   assert.deepEqual(seen,[rows[0].id,rows[1].id,rows[2].id,rows[0].id]);
   assert.equal(stateWrites.at(-1),rows[0].id);
 });
+
+test('never writes copy contaminated by the removed trends module',()=>{
+  assert.equal(productSeoInput(product(),{...copy,seoDescription:'Kopfhörer. Aktuell gesucht: malediven verbieten weihnachten.'}),null);
+});

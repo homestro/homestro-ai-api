@@ -20,7 +20,6 @@ import {Ingestion,snapshot} from './ingestion.js';
 import {MetaOrganic} from './meta.js';
 import {Worker} from './worker.js';
 import {generateFeed} from './feed.js';
-import {GoogleTrends} from './trends.js';
 import {createFeedRefresh} from './feed-refresh.js';
 import {publishProductSeo,syncSeoCatalogBatch} from './seo-publication.js';
 import {queueEditorial} from './editorial.js';
@@ -53,8 +52,6 @@ export async function attachMarketing(app,{pool,graphql,localizer,prepareInputs,
   try {
     if(!apiKeyMiddleware && (!cfg.adminKey || cfg.adminKey.length<32))fail('PILOT_ADMIN_KEY_REQUIRED');
     const store=new Store(pool);await store.migrate();
-    const trendGeos=String(process.env.GOOGLE_TRENDS_GEOS||'DE,AT').split(',').map(x=>x.trim()).filter(Boolean);
-    const googleTrends=new GoogleTrends({geos:trendGeos});
     if(process.env.PILOT_OPENAI_DIAGNOSTIC_ONCE==='true')try{log('OPENAI_ACCESS_DIAGNOSTIC',await checkOpenAiAccess(cfg));}
     catch(e){log('OPENAI_ACCESS_DIAGNOSTIC',{status:'unavailable',reason:codeOf(e),generationPerformed:false});}
     const renderer=new MediaRenderer(cfg), meta=new MetaOrganic(cfg);
@@ -72,15 +69,6 @@ export async function attachMarketing(app,{pool,graphql,localizer,prepareInputs,
     const ingestion=new Ingestion({store,renderer,localizer,feeRate:cfg.feeRate,cfg});
     const extras=async(id,raw)=>({...((prepareInputs && raw)?await prepareInputs(raw):{}),
       ...((await pool.query('SELECT inputs FROM marketing_inputs WHERE product_id=$1',[id])).rows[0]?.inputs||{})});
-    const enrichStoredWithTrends=async stored=>{
-      if(!stored?.document?.localized)return stored;
-      const optimized=await googleTrends.optimize(stored.document,stored.document.localized);
-      if(!optimized.changed){log('GOOGLE_TRENDS_PRODUCT_NO_MATCH',{productId:stored.document.id});return stored;}
-      const document={...stored.document,localized:optimized.copy};
-      await store.saveProduct(document,stored.status,stored.reasons||[]);
-      log('GOOGLE_TRENDS_PRODUCT_OPTIMIZED',{productId:document.id,matchedQuery:optimized.matchedQuery,country:optimized.country});
-      return {...stored,document};
-    };
     const fresh=async id=>{const raw=await fetchProduct(graphql,id);return snapshot(raw,await extras(id,raw),cfg.feeRate);};
     const dailyLimit=Number.parseInt(process.env.VIDEO_GENERATION_DAILY_LIMIT_CENTS||'60',10);
     const generated=new GeneratedVideoDrafts({pool,fresh,cfg:{publicOrigin:cfg.publicOrigin,dataDir:cfg.dataDir,
@@ -137,8 +125,7 @@ export async function attachMarketing(app,{pool,graphql,localizer,prepareInputs,
             const photoAsset=await prepareShopifyPhotoAsset(source);
             await ensureApprovedAssets({job:{id:'shopify-photo',payload:{...photoAsset,productRevision:source.revision}},source,cfg,renderer:freeRenderer});
             let queued=0;const queuedPostIds=[];
-            const optimizedPrevious=await enrichStoredWithTrends(previous);
-            const prepared={...source,localized:optimizedPrevious.document.localized,asset:photoAsset};
+            const prepared={...source,localized:previous.document.localized,asset:photoAsset};
             for(const channel of ['facebook','instagram']){
               if(prepared.previouslyPublished?.[channel])continue;
               const payload=compilePost(prepared,channel,photoAsset,cfg);
@@ -151,7 +138,7 @@ export async function attachMarketing(app,{pool,graphql,localizer,prepareInputs,
         }
         const result=await ((freeOnly||organicPhotoProductIds.has(id))?freeIngestion:ingestion).process(raw,inputs);
         if(result.status==='draft_queued' && result.processed) {
-          const prepared=await enrichStoredWithTrends(await store.product(id));
+          const prepared=await store.product(id);
           const doc=prepared?.document;
           if(organicPhotoProductIds.has(id)&&prepared?.status==='ready'&&doc?.status==='ACTIVE'&&doc.contentReviewed===true&&doc.rejected!==true&&doc.localized) {
             const photoAsset=await prepareShopifyPhotoAsset(doc);

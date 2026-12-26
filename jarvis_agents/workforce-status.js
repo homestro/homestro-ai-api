@@ -255,8 +255,8 @@ async function runFreeOrganicCycle() {
   if(String(process.env.RAILWAY_SERVICE_ID||'')!=='3ee64de3-7855-4b84-a866-43cc79bc56d1')return blocked('běh je uzamčen pro homestro-ai-api-fixed-current');
   if(String(process.env.PAID_ADS_ENABLED||'').toLowerCase()==='true'||Number(process.env.MAX_DAILY_AD_SPEND_EUR??0)>0)return blocked('nulový reklamní zámek není aktivní');
   try{
-    const imported=await import('../homestro-marketing-pilot/modules/trends.js');
-    const trends=await new imported.GoogleTrends({geos:['DE','AT']}).refresh();
+    // The Google Trends feed was removed: unrelated news queries ended up in product SEO.
+    const trends=[];
     const activeProducts=await liveExecutor.activeCatalogForPipeline();
     const products=(activeProducts||[]).filter(item=>item?.handle===erazer.handle&&item?.status==='ACTIVE');
     if(products.length!==1)return blocked('FLAGSHIP_ERAZER_XP6_NOT_ACTIVE_IN_SHOPIFY');

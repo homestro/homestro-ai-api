@@ -69,6 +69,23 @@ class MediaRegistryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(row['matched_product_ids'], ['123'])
         self.assertEqual(self.registry.list()[0]['state'], 'review_required')
 
+    async def test_one_changed_product_mapping_is_quarantined_without_stopping_the_cycle(self):
+        from unittest.mock import patch
+        await self.imported()
+        changed = {**self.record, 'product_url': 'https://homestro.de/products/other'}
+        second = {**self.record, 'job_id': 'b5e44e39-e2a2-409c-a114-26c2e97678ed'}
+        with patch('adtech_pilot.existing_media.EXISTING_ASSETS', [changed, second]):
+            async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(200, content=self.body))) as client:
+                report = await self.registry.seed_existing(self.products, client=client)
+        rows = {row['job_id']: row for row in self.registry.list()}
+        conflicted = rows[self.record['job_id']]
+        self.assertEqual(conflicted['source_product_url'], self.record['product_url'])
+        self.assertEqual(conflicted['matched_product_ids'], [])
+        self.assertIn('PRODUCT_MAPPING_CONFLICT', conflicted['blockers'])
+        self.assertIn(second['job_id'], rows)
+        self.assertIn({'job_id': self.record['job_id'], 'state': 'import_unavailable', 'error_type': 'ValueError',
+                       'reason': 'EXISTING_JOB_PRODUCT_MAPPING_CHANGED'}, report['results'])
+
     async def test_unmapped_media_never_becomes_ready_for_publication(self):
         row = await self.imported(record={**self.record, 'product_url': None})
         self.assertEqual(row['state'], 'product_mapping_required')
